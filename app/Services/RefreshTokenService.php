@@ -205,6 +205,17 @@ class RefreshTokenService
                         'revoked_at' => $nowString,
                     ]);
 
+                $newTokenId = (int) $this->db->insertID();
+
+                if (
+                    $newTokenId <= 0 ||
+                    $this->db->transStatus() === false
+                ) {
+                    throw new RuntimeException(
+                        'Unable to create replacement refresh token.'
+                    );
+                }
+
                 $this->commitOrFail();
 
                 return null;
@@ -320,6 +331,8 @@ class RefreshTokenService
         $this->db->transBegin();
 
         try {
+            $this->lockTokenFamily($familyId);
+
             $this->revokeFamilyWithinTransaction($familyId);
 
             $this->commitOrFail();
@@ -373,19 +386,23 @@ class RefreshTokenService
      * Revoke every active token in a family.
      *
      * Must be called inside an active transaction.
+     * The caller is responsible for acquiring family locks.
      */
     private function revokeFamilyWithinTransaction(
         string $familyId
     ): void {
-        // Ensure family rows are locked before updating.
-        $this->lockTokenFamily($familyId);
-
-        $this->db->table('refresh_tokens')
+        $updated = $this->db->table('refresh_tokens')
             ->where('family_id', $familyId)
             ->where('revoked_at', null)
             ->update([
                 'revoked_at' => date('Y-m-d H:i:s'),
             ]);
+
+        if ($updated === false) {
+            throw new RuntimeException(
+                'Unable to revoke refresh-token family.'
+            );
+        }
     }
 
     /**
