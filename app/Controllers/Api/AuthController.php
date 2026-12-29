@@ -297,9 +297,32 @@ class AuthController extends BaseController
         }
 
         try {
-            $result = $this->passwordResetService->issue(
-                $payload['email']
-            );
+            $email = strtolower(trim($payload['email']));
+
+            $ipAddress = (string) $this->request->getIPAddress();
+
+            // Limit requests by client IP.
+            $ipLimit = (int) env('PASSWORD_RESET_IP_LIMIT', 10);
+            $ipWindow = (int) env('PASSWORD_RESET_IP_WINDOW', 3600);
+
+            $ipKey = 'mediassist:forgot-password:ip:'
+                . hash('sha256', $ipAddress);
+
+            if ($this->isRateLimited($ipKey, $ipLimit, $ipWindow)) {
+                return $this->rateLimitResponse();
+            }
+
+            // Limit requests by email address.
+            $emailLimit = (int) env('PASSWORD_RESET_EMAIL_LIMIT', 3);
+            $emailWindow = (int) env('PASSWORD_RESET_EMAIL_WINDOW', 3600);
+
+            $emailKey = 'mediassist:forgot-password:email:'
+                . hash('sha256', $email);
+
+            if ($this->isRateLimited($emailKey, $emailLimit, $emailWindow)) {
+                return $this->rateLimitResponse();
+            }
+            $result = $this->passwordResetService->issue($email);
 
             if ($result !== null) {
                 $this->sendPasswordResetEmail(
@@ -359,6 +382,29 @@ class AuthController extends BaseController
         }
 
         try {
+            $ipAddress = (string) $this->request->getIPAddress();
+
+            $ipLimit = 20;
+            $ipWindow = 900;
+
+            $ipKey = 'mediassist:reset-password:ip:'
+                . hash('sha256', $ipAddress);
+
+            if ($this->isRateLimited($ipKey, $ipLimit, $ipWindow)) {
+                return $this->rateLimitResponse();
+            }
+
+            // Limit attempts against a particular reset token.
+            $tokenLimit = (int) env('PASSWORD_RESET_TOKEN_LIMIT', 5);
+            $tokenWindow = (int) env('PASSWORD_RESET_TOKEN_WINDOW', 900);
+
+            $tokenKey = 'mediassist:reset-password:token:'
+                . hash('sha256', $payload['token']);
+
+            if ($this->isRateLimited($tokenKey, $tokenLimit, $tokenWindow)) {
+                return $this->rateLimitResponse();
+            }
+
             $reset = $this->passwordResetService->resetPassword(
                 $payload['token'],
                 $payload['new_password']
@@ -495,5 +541,30 @@ class AuthController extends BaseController
                 'Password reset email delivery failed.'
             );
         }
+    }
+
+
+    private function isRateLimited(
+        string $key,
+        int $limit,
+        int $window
+    ): bool {
+        $throttler = service('throttler');
+
+        return $throttler->check(
+            $key,
+            $limit,
+            $window
+        ) === false;
+    }
+
+    private function rateLimitResponse()
+    {
+        return $this->response
+            ->setStatusCode(429)
+            ->setJSON([
+                'success' => false,
+                'message' => 'Too many requests. Please try again later.',
+            ]);
     }
 }
