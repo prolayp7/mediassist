@@ -171,7 +171,7 @@ class AuthenticationService
                     );
 
                 if ($refreshToken !== null) {
-                    $refreshTokenModel->revokeFamily(
+                    $this->refreshTokenService->revokeFamily(
                         $refreshToken['family_id']
                     );
                 }
