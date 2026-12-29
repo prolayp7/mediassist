@@ -12,8 +12,10 @@ use App\Services\{
     AuthenticationService,
     JwtService,
     RefreshTokenService,
-    PasswordChangeService
+    PasswordChangeService,
+    AuditLogService
 };
+
 use CodeIgniter\HTTP\ResponseInterface;
 
 class AuthController extends BaseController
@@ -26,6 +28,8 @@ class AuthController extends BaseController
 
     private PasswordChangeService $passwordChangeService;
 
+    private AuditLogService $auditLogService;
+
     public function __construct()
     {
         $this->authenticationService = new AuthenticationService(
@@ -37,6 +41,7 @@ class AuthController extends BaseController
         );
 
         $this->passwordChangeService = new PasswordChangeService();
+        $this->auditLogService = new AuditLogService();
     }
 
     /**
@@ -112,13 +117,24 @@ class AuthController extends BaseController
             return $this->rateLimitResponse();
         }
 
+        $normalizedEmail = strtolower(trim($payload['email']));
+
         $result = $this->authenticationService->authenticate(
-            $payload['email'],
+            $normalizedEmail,
             $payload['password'],
             $this->requestContext()
         );
 
         if ($result === null) {
+            $delayMs = $this->registerFailedLogin(
+                $normalizedEmail,
+                $ipAddress
+            );
+
+            if ($delayMs > 0) {
+                usleep($delayMs * 1000);
+            }
+
             return $this->response
                 ->setStatusCode(401)
                 ->setJSON([
@@ -126,6 +142,19 @@ class AuthController extends BaseController
                     'message' => 'Invalid email or password.',
                 ]);
         }
+
+        // Authentication succeeded: reset progressive-delay counter.
+        $this->clearFailedLoginCounter(
+            $normalizedEmail,
+            $ipAddress
+        );
+
+        // Record successful login.
+        $this->recordSuccessfulLogin(
+            (int) $result['user']['id'],
+            $normalizedEmail,
+            $ipAddress
+        );
 
         // Extract refresh token for the HttpOnly cookie.
         $refreshToken = $result['refresh_token'];
@@ -788,5 +817,131 @@ class AuthController extends BaseController
             'email_ip' => 'mediassist:login:email-ip:'
                 . hash('sha256', $ipAddress . '|' . $normalizedEmail),
         ];
+    }
+
+
+    /**
+ * Record a failed login and return the progressive delay in milliseconds.
+ */
+private function registerFailedLogin(
+    string $email,
+    string $ipAddress
+): int {
+    $normalizedEmail = strtolower(trim($email));
+
+    $key = 'mediassist:login:failures:'
+        . hash('sha256', $ipAddress . '|' . $normalizedEmail);
+
+    $cache = service('cache');
+
+    $failures = (int) ($cache->get($key) ?? 0);
+    $failures++;
+
+    $ttl = max(
+        60,
+        (int) env('LOGIN_FAILURE_COUNTER_TTL', 900)
+    );
+
+    $cache->save($key, $failures, $ttl);
+
+    $baseDelay = max(
+        0,
+        (int) env('LOGIN_FAILURE_DELAY_MS', 300)
+    );
+
+    $maximumDelay = max(
+        0,
+        (int) env('LOGIN_MAX_FAILURE_DELAY_MS', 2000)
+    );
+
+    // Exponential backoff, capped to avoid excessive request delays.
+    $delay = $baseDelay;
+
+    for ($i = 1; $i < $failures && $delay < $maximumDelay; $i++) {
+        $delay = min($delay * 2, $maximumDelay);
+    }
+
+    $delay = min($delay, $maximumDelay);
+
+    // Audit failures without recording credentials or raw email.
+    try {
+        $this->auditLogService->record(
+            null,
+            'auth.login_failed',
+            'authentication',
+            null,
+            [],
+            [],
+            [
+                'email_hash' => hash('sha256', $normalizedEmail),
+                'failure_count' => $failures,
+                'failure_reason' => 'invalid_credentials',
+                'progressive_delay_ms' => $delay,
+            ],
+            $ipAddress,
+            substr(
+                $this->request->getUserAgent()->getAgentString(),
+                0,
+                512
+            )
+        );
+    } catch (\Throwable $exception) {
+        log_message('error', 'Failed-login audit recording failed: {message}', [
+            'message' => $exception->getMessage(),
+        ]);
+    }
+
+    return $delay;
+}
+
+/**
+ * Clear the progressive-delay counter after successful authentication.
+ */
+private function clearFailedLoginCounter(
+    string $email,
+    string $ipAddress
+): void {
+    $normalizedEmail = strtolower(trim($email));
+
+    $key = 'mediassist:login:failures:'
+        . hash('sha256', $ipAddress . '|' . $normalizedEmail);
+
+    service('cache')->delete($key);
+}
+
+    /**
+     * Record successful authentication.
+     */
+    private function recordSuccessfulLogin(
+        int $userId,
+        string $email,
+        string $ipAddress
+    ): void {
+        try {
+            $this->auditLogService->record(
+                $userId,
+                'auth.login_succeeded',
+                'authentication',
+                $userId,
+                [],
+                [],
+                [
+                    'email_hash' => hash(
+                        'sha256',
+                        strtolower(trim($email))
+                    ),
+                ],
+                $ipAddress,
+                substr(
+                    $this->request->getUserAgent()->getAgentString(),
+                    0,
+                    512
+                )
+            );
+        } catch (\Throwable $exception) {
+            log_message('error', 'Successful-login audit recording failed: {message}', [
+                'message' => $exception->getMessage(),
+            ]);
+        }
     }
 }
