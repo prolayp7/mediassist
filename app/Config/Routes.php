@@ -25,10 +25,50 @@ $routes->group('api/v1', [
         $routes->get('(:num)', 'PatientController::show/$1');
     });
 
-    // User management endpoints
+    // User management routes
     $routes->group('users', [
-        'filter' => ['auth', 'permission:users.view'],
+        'filter' => ['auth'],
     ], static function ($routes) {
-        $routes->get('', 'UserController::index');
+
+        // View users
+        $routes->get(
+            '',
+            'UserController::index',
+            ['filter' => 'permission:users.view']
+        );
+
+        $routes->get(
+            '(:num)',
+            'UserController::show/$1',
+            ['filter' => 'permission:users.view']
+        );
+
+        // Create user
+        $routes->post(
+            '',
+            'UserController::create',
+            ['filter' => 'permission:users.create']
+        );
+
+        // Update user
+        $routes->put(
+            '(:num)',
+            'UserController::update/$1',
+            ['filter' => 'permission:users.update']
+        );
+
+        // Deactivate user
+        $routes->patch(
+            '(:num)/deactivate',
+            'UserController::deactivate/$1',
+            ['filter' => 'permission:users.deactivate']
+        );
+
+        // Assign roles
+        $routes->put(
+            '(:num)/roles',
+            'UserController::assignRoles/$1',
+            ['filter' => 'permission:roles.manage']
+        );
     });
 });
