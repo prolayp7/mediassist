@@ -16,3 +16,12 @@ application/logs/*
 !application/logs/index.html
 !application/logs/.htaccess
 /vendor/
+
+# docs
+docs/*
+
+# Environment files
+.env
+
+# writable
+writable/*
