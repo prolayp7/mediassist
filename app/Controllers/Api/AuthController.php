@@ -81,6 +81,37 @@ class AuthController extends BaseController
                 ]);
         }
 
+        $ipAddress = (string) $this->request->getIPAddress();
+
+        $rateLimitKeys = $this->getLoginRateLimitKeys(
+            $payload['email'],
+            $ipAddress
+        );
+
+        // IP-based limit.
+        $ipLimit = (int) env('LOGIN_IP_LIMIT', 20);
+        $ipWindow = (int) env('LOGIN_IP_WINDOW', 900);
+
+        if ($this->isRateLimited(
+            $rateLimitKeys['ip'],
+            $ipLimit,
+            $ipWindow
+        )) {
+            return $this->rateLimitResponse();
+        }
+
+        // IP + email-based limit.
+        $emailIpLimit = (int) env('LOGIN_EMAIL_IP_LIMIT', 5);
+        $emailIpWindow = (int) env('LOGIN_EMAIL_IP_WINDOW', 900);
+
+        if ($this->isRateLimited(
+            $rateLimitKeys['email_ip'],
+            $emailIpLimit,
+            $emailIpWindow
+        )) {
+            return $this->rateLimitResponse();
+        }
+
         $result = $this->authenticationService->authenticate(
             $payload['email'],
             $payload['password'],
@@ -743,5 +774,19 @@ class AuthController extends BaseController
                 'success' => true,
                 'csrf_token' => $token,
             ]);
+    }
+
+
+    private function getLoginRateLimitKeys(string $email, string $ipAddress): array
+    {
+        $normalizedEmail = strtolower(trim($email));
+
+        return [
+            'ip' => 'mediassist:login:ip:'
+                . hash('sha256', $ipAddress),
+
+            'email_ip' => 'mediassist:login:email-ip:'
+                . hash('sha256', $ipAddress . '|' . $normalizedEmail),
+        ];
     }
 }
