@@ -15,7 +15,18 @@ $routes->group('api/v1', [
 
     $routes->post('auth/refresh','AuthController::refresh');
 
-    $routes->post('logout',['filter' => 'auth'],'AuthController::logout');
+    $routes->post('logout','AuthController::logout',['filter' => 'auth']);
+
+    // Password management
+    $routes->post(
+        'forgot-password',
+        'AuthController::forgotPassword'
+    );
+
+    $routes->post(
+        'reset-password',
+        'AuthController::resetPassword'
+    );
 
     // Authenticated endpoints
     $routes->group('auth', ['filter' => 'auth'], static function ($routes) {

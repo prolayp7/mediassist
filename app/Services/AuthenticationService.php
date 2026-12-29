@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\{PermissionModel,RoleModel,UserModel,AccessTokenRevocationModel,RefreshTokenModel};
-use App\Services\RefreshTokenService;
+use App\Services\{RefreshTokenService,PasswordResetService};
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -14,6 +14,7 @@ class AuthenticationService
     private PermissionModel $permissionModel;
     private JwtService $jwtService;
     private RefreshTokenService $refreshTokenService;
+    private PasswordResetService $passwordResetService;
 
     public function __construct(
         UserModel $userModel,
@@ -27,6 +28,7 @@ class AuthenticationService
         $this->permissionModel = $permissionModel ?? new PermissionModel();
         $this->jwtService = $jwtService ?? new JwtService();
         $this->refreshTokenService = $refreshTokenService ?? new RefreshTokenService();
+        $this->passwordResetService = $passwordResetService ?? new PasswordResetService();
     }
 
     /**
@@ -79,7 +81,7 @@ class AuthenticationService
         ));
 
         // Generate JWT access token.
-        $accessToken = $this->jwtService->generateAccessToken($userId);
+        $accessToken = $this->jwtService->generateAccessToken($userId, (int) ($publicUser['token_version'] ?? 0));
 
         $refreshToken = $this->refreshTokenService->issue(
             (int) $user['id'],
@@ -231,7 +233,7 @@ class AuthenticationService
         }
 
         // Generate a new access token.
-        $accessToken = $this->jwtService->generateAccessToken($userId);
+        $accessToken = $this->jwtService->generateAccessToken($userId, (int) ($publicUser['token_version'] ?? 0));
 
         return [
             'user' => $publicUser,

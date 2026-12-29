@@ -268,6 +268,140 @@ class AuthController extends BaseController
         ]);
     }
 
+
+    public function forgotPassword()
+    {
+        $payload = $this->request->getJSON(true);
+
+        if (! is_array($payload)) {
+            return $this->response
+                ->setStatusCode(400)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Invalid request payload.',
+                ]);
+        }
+
+        $rules = [
+            'email' => 'required|valid_email|max_length[255]',
+        ];
+
+        if (! $this->validateData($payload, $rules)) {
+            return $this->response
+                ->setStatusCode(422)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Validation failed.',
+                    'errors' => $this->validator->getErrors(),
+                ]);
+        }
+
+        try {
+            $result = $this->passwordResetService->issue(
+                $payload['email']
+            );
+
+            if ($result !== null) {
+                $this->sendPasswordResetEmail(
+                    $payload['email'],
+                    $result['token']
+                );
+            }
+
+            return $this->response
+                ->setStatusCode(200)
+                ->setJSON([
+                    'success' => true,
+                    'message' => 'If the account exists, password reset instructions will be sent.',
+                ]);
+
+        } catch (\Throwable $exception) {
+            log_message('error', 'Password reset request failed: {message}', [
+                'message' => $exception->getMessage(),
+            ]);
+
+            return $this->response
+                ->setStatusCode(500)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Unable to process the password reset request.',
+                ]);
+        }
+    }
+
+
+    public function resetPassword()
+    {
+        $payload = $this->request->getJSON(true);
+
+        if (! is_array($payload)) {
+            return $this->response
+                ->setStatusCode(400)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Invalid request payload.',
+                ]);
+        }
+
+        $rules = [
+            'token' => 'required|string|max_length[128]',
+            'new_password' => 'required|string|min_length[12]',
+        ];
+
+        if (! $this->validateData($payload, $rules)) {
+            return $this->response
+                ->setStatusCode(422)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Validation failed.',
+                    'errors' => $this->validator->getErrors(),
+                ]);
+        }
+
+        try {
+            $reset = $this->passwordResetService->resetPassword(
+                $payload['token'],
+                $payload['new_password']
+            );
+
+            if (! $reset) {
+                return $this->response
+                    ->setStatusCode(400)
+                    ->setJSON([
+                        'success' => false,
+                        'message' => 'The password reset link is invalid or has expired.',
+                    ]);
+            }
+
+            return $this->response
+                ->setStatusCode(200)
+                ->setJSON([
+                    'success' => true,
+                    'message' => 'Your password has been reset successfully. Please log in again.',
+                ]);
+
+        } catch (\InvalidArgumentException $exception) {
+            return $this->response
+                ->setStatusCode(422)
+                ->setJSON([
+                    'success' => false,
+                    'message' => $exception->getMessage(),
+                ]);
+
+        } catch (\Throwable $exception) {
+            log_message('error', 'Password reset failed: {message}', [
+                'message' => $exception->getMessage(),
+            ]);
+
+            return $this->response
+                ->setStatusCode(500)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Unable to reset password.',
+                ]);
+        }
+    }
+
     /**
      * Get request metadata.
      */
@@ -316,5 +450,50 @@ class AuthController extends BaseController
             '',
             '/api/v1/auth'
         );
+    }
+
+    private function sendPasswordResetEmail(
+        string $email,
+        string $rawToken
+    ): void {
+        $frontendUrl = rtrim(
+            (string) env('MEDIASSIST_FRONTEND_URL', ''),
+            '/'
+        );
+
+        if ($frontendUrl === '') {
+            throw new \RuntimeException(
+                'Frontend URL is not configured.'
+            );
+        }
+
+        $resetUrl = $frontendUrl
+            . '/reset-password?token='
+            . urlencode($rawToken);
+
+        $emailService = service('email');
+
+        $emailService->setTo($email);
+        $emailService->setSubject('MediAssist Password Reset');
+
+        $emailService->setMessage(
+            "Hello,\n\n"
+            . "We received a request to reset your MediAssist password.\n\n"
+            . "Use the following link to reset your password:\n"
+            . $resetUrl
+            . "\n\nThis link expires in 30 minutes and can only be used once.\n\n"
+            . "If you did not request this reset, you can ignore this email."
+        );
+
+        if (! $emailService->send()) {
+            log_message(
+                'error',
+                'Unable to deliver password reset email.'
+            );
+
+            throw new \RuntimeException(
+                'Password reset email delivery failed.'
+            );
+        }
     }
 }

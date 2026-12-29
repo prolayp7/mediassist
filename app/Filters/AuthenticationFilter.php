@@ -52,6 +52,7 @@ class AuthenticationFilter implements FilterInterface
 
         $userId = $claims['sub'] ?? null;
         $jti = $claims['jti'] ?? null;
+        
 
         if (
             ! is_numeric($userId) ||
@@ -75,6 +76,18 @@ class AuthenticationFilter implements FilterInterface
         if (
             $user === null ||
             ($user['status'] ?? null) !== 'active'
+        ) {
+            return $this->unauthorized();
+        }
+
+        // Validate user-level token version.
+        $tokenVersion = $claims['ver'] ?? null;
+        $userTokenVersion = $user['token_version'] ?? null;
+
+        if (
+            ! is_numeric($tokenVersion) ||
+            ! is_numeric($userTokenVersion) ||
+            (int) $tokenVersion !== (int) $userTokenVersion
         ) {
             return $this->unauthorized();
         }

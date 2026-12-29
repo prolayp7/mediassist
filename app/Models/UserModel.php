@@ -16,6 +16,7 @@ class UserModel extends Model
         'name',
         'email',
         'password_hash',
+        'token_version',
         'phone',
         'status',
         'email_verified_at',
@@ -57,7 +58,7 @@ class UserModel extends Model
             'status',
             'email_verified_at',
             'created_at',
-        ])
-            ->find($userId);
+            'token_version',
+        ])->find($userId);
     }
 }

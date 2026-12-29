@@ -45,7 +45,7 @@ class JwtService
     /**
      * Generate an access token for an authenticated user.
      */
-    public function generateAccessToken(int $userId): array
+    public function generateAccessToken(int $userId,int $tokenVersion = 0): array
     {
         if ($userId <= 0) {
             throw new InvalidArgumentException(
@@ -67,6 +67,7 @@ class JwtService
             'exp'       => $expiresAt,
             'jti'       => bin2hex(random_bytes(16)),
             'token_use' => self::TOKEN_TYPE,
+            'ver'       => $tokenVersion,
         ];
 
         $token = JWT::encode(

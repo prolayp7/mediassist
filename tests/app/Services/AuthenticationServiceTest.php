@@ -141,7 +141,10 @@ final class AuthenticationServiceTest extends CIUnitTestCase
             0
         );
 
-        $token = $jwtService->generateAccessToken($this->userId);
+        $token = $this->jwtService->generateAccessToken(
+            (int) $user['id'],
+            (int) ($user['token_version'] ?? 0)
+        );
 
         $filter = new AuthenticationFilter(
             $jwtService,
@@ -212,6 +215,11 @@ final class AuthenticationServiceTest extends CIUnitTestCase
     {
         $token = $this->jwtService->generateAccessToken(
             $this->testUserId
+        );
+
+        $this->jwtService->generateAccessToken(
+            (int) $this->testUserId,
+            (int) ($user['token_version'] ?? 0)
         );
 
         $result = $this->authenticationService->logout(
