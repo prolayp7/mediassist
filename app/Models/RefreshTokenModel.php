@@ -46,6 +46,19 @@ class RefreshTokenModel extends Model
     }
 
     /**
+     * Find a refresh token belonging to a specific user.
+     */
+    public function findByTokenHashAndUserId(
+        string $tokenHash,
+        int $userId
+    ): ?array {
+        return $this
+            ->where('token_hash', $tokenHash)
+            ->where('user_id', $userId)
+            ->first();
+    }
+
+    /**
      * Revoke all active tokens belonging to a family.
      */
     public function revokeFamily(string $familyId): bool

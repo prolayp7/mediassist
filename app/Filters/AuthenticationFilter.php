@@ -2,6 +2,7 @@
 
 namespace App\Filters;
 
+use App\Models\AccessTokenRevocationModel;
 use App\Models\UserModel;
 use App\Services\JwtService;
 use CodeIgniter\Filters\FilterInterface;
@@ -11,12 +12,16 @@ use CodeIgniter\HTTP\ResponseInterface;
 class AuthenticationFilter implements FilterInterface
 {
     private JwtService $jwtService;
+
     private UserModel $userModel;
 
-    public function __construct(?JwtService $jwtService = null,?UserModel $userModel = null
-    ) {
-        $this->jwtService = $jwtService ?? new JwtService();
-        $this->userModel = $userModel ?? new UserModel();
+    private AccessTokenRevocationModel $revocationModel;
+
+    public function __construct()
+    {
+        $this->jwtService = new JwtService();
+        $this->userModel = new UserModel();
+        $this->revocationModel = new AccessTokenRevocationModel();
     }
 
     public function before(
@@ -26,41 +31,62 @@ class AuthenticationFilter implements FilterInterface
         $authorizationHeader = $request->getHeaderLine('Authorization');
 
         if (
-            !preg_match(
-                '/^Bearer\s+([^\s]+)$/i',
+            $authorizationHeader === '' ||
+            ! preg_match(
+                '/^Bearer\s+(.+)$/i',
                 trim($authorizationHeader),
                 $matches
             )
         ) {
-            return $this->unauthorized('Authentication token is required.');
+            return $this->unauthorized();
         }
 
-        $token = $matches[1];
+        $token = trim($matches[1]);
 
-        // Validate JWT signature, expiry, issuer and audience.
+        // Validate signature, issuer, audience and expiration.
         $claims = $this->jwtService->validateAccessToken($token);
 
         if ($claims === null) {
-            return $this->unauthorized('Invalid or expired access token.');
+            return $this->unauthorized();
         }
 
-        $userId = (int) $claims['sub'];
+        $userId = $claims['sub'] ?? null;
+        $jti = $claims['jti'] ?? null;
 
-        // Always check the current account status.
+        if (
+            ! is_numeric($userId) ||
+            (int) $userId <= 0 ||
+            ! is_string($jti) ||
+            $jti === ''
+        ) {
+            return $this->unauthorized();
+        }
+
+        $userId = (int) $userId;
+
+        // Reject revoked access tokens.
+        if ($this->revocationModel->isRevoked($jti)) {
+            return $this->unauthorized();
+        }
+
+        // Load the user and ensure the account is active.
         $user = $this->userModel->findPublicById($userId);
 
-        if ($user === null || $user['status'] !== 'active') {
-            return $this->unauthorized('User account is inactive or unavailable.');
+        if (
+            $user === null ||
+            ($user['status'] ?? null) !== 'active'
+        ) {
+            return $this->unauthorized();
         }
 
-        /*
-         * Store authenticated identity in request server data.
-         * Controllers can retrieve it using getServer().
-         */
-        $request->setGlobal('server', [
-            'AUTHENTICATED_USER' => $user,
-            'AUTHENTICATED_USER_ID' => $userId,
-        ]);
+        // Attach authenticated user context to the request.
+        $server = $request->getServer();
+
+        $server['AUTHENTICATED_USER'] = $user;
+        $server['AUTHENTICATED_USER_ID'] = $userId;
+        $server['AUTHENTICATED_TOKEN_JTI'] = $jti;
+
+        $request->setGlobal('server', $server);
 
         return null;
     }
@@ -73,13 +99,13 @@ class AuthenticationFilter implements FilterInterface
         // No post-processing required.
     }
 
-    private function unauthorized(string $message): ResponseInterface
+    private function unauthorized(): ResponseInterface
     {
         return service('response')
             ->setStatusCode(401)
             ->setJSON([
                 'success' => false,
-                'message' => $message,
+                'message' => 'Unauthenticated.',
             ]);
     }
 }

@@ -206,4 +206,26 @@ final class AuthenticationServiceTest extends CIUnitTestCase
             $result['permissions']
         );
     }
+
+
+    public function testLogoutRevokesAccessToken(): void
+    {
+        $token = $this->jwtService->generateAccessToken(
+            $this->testUserId
+        );
+
+        $result = $this->authenticationService->logout(
+            $token['access_token']
+        );
+
+        $this->assertTrue($result);
+
+        $this->assertTrue(
+            $this->accessTokenRevocationModel->isRevoked(
+                $this->jwtService->getTokenId(
+                    $token['access_token']
+                )
+            )
+        );
+    }
 }

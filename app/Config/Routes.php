@@ -11,9 +11,11 @@ $routes->group('api/v1', [
 ], static function ($routes) {
 
     // Public endpoint
-    $routes->post('auth/login', 'AuthController::login');
+    $routes->post('auth/login', 'AuthController::login');    
 
     $routes->post('auth/refresh','AuthController::refresh');
+
+    $routes->post('logout',['filter' => 'auth'],'AuthController::logout');
 
     // Authenticated endpoints
     $routes->group('auth', ['filter' => 'auth'], static function ($routes) {

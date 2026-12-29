@@ -110,6 +110,71 @@ class AuthController extends BaseController
             ]);
     }
 
+
+    /**
+     * POST /api/v1/auth/logout
+     */
+    public function logout()
+    {
+        $authorizationHeader = $this->request->getHeaderLine('Authorization');
+
+        // Extract Bearer token.
+        if (!preg_match('/^Bearer\s+(.+)$/i', trim($authorizationHeader), $matches)) {
+            $this->clearRefreshTokenCookie();
+
+            return $this->response
+                ->setStatusCode(401)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Unauthenticated.',
+                ]);
+        }
+
+        $accessToken = trim($matches[1]);
+
+        // Read refresh token from HttpOnly cookie.
+        $refreshToken = $this->request->getCookie('mediassist_refresh_token');
+
+        try {
+            $loggedOut = $this->authenticationService->logout(
+                $accessToken,
+                is_string($refreshToken) ? $refreshToken : null
+            );
+
+            $this->clearRefreshTokenCookie();
+
+            if (!$loggedOut) {
+                return $this->response
+                    ->setStatusCode(401)
+                    ->setJSON([
+                        'success' => false,
+                        'message' => 'Unable to authenticate the request.',
+                    ]);
+            }
+
+            return $this->response
+                ->setStatusCode(200)
+                ->setJSON([
+                    'success' => true,
+                    'message' => 'Logged out successfully.',
+                ]);
+
+        } catch (\Throwable $exception) {
+            log_message('error', 'Logout failed: {message}', [
+                'message' => $exception->getMessage(),
+            ]);
+
+            $this->clearRefreshTokenCookie();
+
+            return $this->response
+                ->setStatusCode(500)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'An error occurred while logging out.',
+                ]);
+        }
+    }
+
     /**
      * POST /api/v1/auth/refresh
      */
@@ -241,6 +306,15 @@ class AuthController extends BaseController
             self::REFRESH_COOKIE,
             '',
             self::REFRESH_COOKIE_PATH
+        );
+    }
+
+    private function clearRefreshTokenCookie(): void
+    {
+        $this->response->deleteCookie(
+            'mediassist_refresh_token',
+            '',
+            '/api/v1/auth'
         );
     }
 }

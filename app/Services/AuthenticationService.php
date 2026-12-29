@@ -2,10 +2,10 @@
 
 namespace App\Services;
 
-use App\Models\PermissionModel;
-use App\Models\RoleModel;
-use App\Models\UserModel;
+use App\Models\{PermissionModel,RoleModel,UserModel,AccessTokenRevocationModel,RefreshTokenModel};
 use App\Services\RefreshTokenService;
+use InvalidArgumentException;
+use RuntimeException;
 
 class AuthenticationService
 {
@@ -102,6 +102,93 @@ class AuthenticationService
             'refresh_token' => $refreshToken['refresh_token'],
             'refresh_token_expires_at' => $refreshToken['expires_at'],
         ];
+    }
+
+
+    /**
+     * Logout the current authenticated session.
+     *
+     * Revokes the access token and its associated refresh-token family.
+     */
+    public function logout(
+        string $accessToken,
+        ?string $rawRefreshToken = null
+    ): bool {
+        if (trim($accessToken) === '') {
+            throw new InvalidArgumentException(
+                'Access token is required.'
+            );
+        }
+
+        // Validate access token.
+        $claims = $this->jwtService->getValidatedClaims($accessToken);
+
+        if ($claims === null) {
+            return false;
+        }
+
+        $userId = $this->jwtService->getUserId($accessToken);
+        $jti = $this->jwtService->getTokenId($accessToken);
+        $expiresAt = $this->jwtService->getExpirationTimestamp($accessToken);
+
+        if (
+            $userId === null ||
+            $jti === null ||
+            $expiresAt === null
+        ) {
+            return false;
+        }
+
+        $db = db_connect();
+
+        $db->transBegin();
+
+        try {
+            // Revoke current access token.
+            $revocationModel = new AccessTokenRevocationModel();
+
+            $revocationModel->revoke(
+                $jti,
+                $userId,
+                date('Y-m-d H:i:s', $expiresAt)
+            );
+
+            // Revoke refresh-token family if supplied.
+            if (
+                is_string($rawRefreshToken) &&
+                $rawRefreshToken !== ''
+            ) {
+                $tokenHash = hash('sha256', $rawRefreshToken);
+
+                $refreshTokenModel = new RefreshTokenModel();
+
+                $refreshToken = $refreshTokenModel
+                    ->findByTokenHashAndUserId(
+                        $tokenHash,
+                        $userId
+                    );
+
+                if ($refreshToken !== null) {
+                    $refreshTokenModel->revokeFamily(
+                        $refreshToken['family_id']
+                    );
+                }
+            }
+
+            if ($db->transStatus() === false) {
+                throw new RuntimeException(
+                    'Unable to complete logout.'
+                );
+            }
+
+            $db->transCommit();
+
+            return true;
+        } catch (\Throwable $exception) {
+            $db->transRollback();
+
+            throw $exception;
+        }
     }
 
 

@@ -86,4 +86,49 @@ class RefreshTokenModelTest extends CIUnitTestCase
 
         $this->assertNotNull($token['revoked_at']);
     }
+
+    public function testFindByTokenHashAndUserIdReturnsMatchingToken(): void
+    {
+        $userId = $this->createTestUser();
+
+        $tokenHash = hash('sha256', 'test-refresh-token');
+
+        $tokenId = $this->refreshTokenModel->insert([
+            'user_id' => $userId,
+            'token_hash' => $tokenHash,
+            'family_id' => 'test-family-001',
+            'expires_at' => date('Y-m-d H:i:s', strtotime('+7 days')),
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        $token = $this->refreshTokenModel->findByTokenHashAndUserId(
+            $tokenHash,
+            $userId
+        );
+
+        $this->assertNotNull($token);
+        $this->assertSame((int) $tokenId, (int) $token['id']);
+    }
+
+    public function testFindByTokenHashAndUserIdRejectsDifferentUser(): void
+    {
+        $userId = $this->createTestUser();
+
+        $tokenHash = hash('sha256', 'test-refresh-token');
+
+        $this->refreshTokenModel->insert([
+            'user_id' => $userId,
+            'token_hash' => $tokenHash,
+            'family_id' => 'test-family-002',
+            'expires_at' => date('Y-m-d H:i:s', strtotime('+7 days')),
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        $token = $this->refreshTokenModel->findByTokenHashAndUserId(
+            $tokenHash,
+            $userId + 999
+        );
+
+        $this->assertNull($token);
+    }
 }
