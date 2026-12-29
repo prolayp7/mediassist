@@ -141,4 +141,71 @@ final class JwtServiceTest extends CIUnitTestCase
 
         $this->jwtService->generateAccessToken(0);
     }
+
+    public function testCanGetValidatedClaims(): void
+    {
+        $generated = $this->jwtService->generateAccessToken(15);
+
+        $claims = $this->jwtService->getValidatedClaims(
+            $generated['access_token']
+        );
+
+        $this->assertNotNull($claims);
+        $this->assertSame('15', (string) $claims['sub']);
+        $this->assertSame('access', $claims['token_use']);
+    }
+
+    public function testCanGetTokenId(): void
+    {
+        $generated = $this->jwtService->generateAccessToken(15);
+
+        $jti = $this->jwtService->getTokenId(
+            $generated['access_token']
+        );
+
+        $this->assertNotNull($jti);
+        $this->assertNotEmpty($jti);
+    }
+
+    public function testCanGetExpirationTimestamp(): void
+    {
+        $generated = $this->jwtService->generateAccessToken(15);
+
+        $expiration = $this->jwtService->getExpirationTimestamp(
+            $generated['access_token']
+        );
+
+        $this->assertNotNull($expiration);
+        $this->assertGreaterThan(time(), $expiration);
+    }
+
+    public function testCanGetUserId(): void
+    {
+        $generated = $this->jwtService->generateAccessToken(15);
+
+        $userId = $this->jwtService->getUserId(
+            $generated['access_token']
+        );
+
+        $this->assertSame(15, $userId);
+    }
+
+    public function testInvalidTokenReturnsNullClaims(): void
+    {
+        $this->assertNull(
+            $this->jwtService->getValidatedClaims('invalid-token')
+        );
+
+        $this->assertNull(
+            $this->jwtService->getTokenId('invalid-token')
+        );
+
+        $this->assertNull(
+            $this->jwtService->getExpirationTimestamp('invalid-token')
+        );
+
+        $this->assertNull(
+            $this->jwtService->getUserId('invalid-token')
+        );
+    }
 }

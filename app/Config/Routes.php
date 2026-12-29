@@ -5,12 +5,15 @@ use CodeIgniter\Router\RouteCollection;
 /** @var RouteCollection $routes */
 $routes->get('/', 'Home::index');
 
+
 $routes->group('api/v1', [
     'namespace' => 'App\Controllers\Api',
 ], static function ($routes) {
 
     // Public endpoint
     $routes->post('auth/login', 'AuthController::login');
+
+    $routes->post('auth/refresh','AuthController::refresh');
 
     // Authenticated endpoints
     $routes->group('auth', ['filter' => 'auth'], static function ($routes) {

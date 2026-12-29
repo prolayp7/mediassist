@@ -205,4 +205,70 @@ class JwtService
             );
         }
     }
+
+
+    /**
+     * Return validated claims from an access token.
+     *
+     * Returns null if the token is invalid or expired.
+     */
+    public function getValidatedClaims(string $token): ?array
+    {
+        return $this->validateAccessToken($token);
+    }
+
+    /**
+     * Get the JWT ID (jti) from a validated access token.
+     */
+    public function getTokenId(string $token): ?string
+    {
+        $claims = $this->getValidatedClaims($token);
+
+        if ($claims === null) {
+            return null;
+        }
+
+        $jti = $claims['jti'] ?? null;
+
+        return is_string($jti) && $jti !== '' ? $jti : null;
+    }
+
+    /**
+     * Get the expiration timestamp from a validated access token.
+     */
+    public function getExpirationTimestamp(string $token): ?int
+    {
+        $claims = $this->getValidatedClaims($token);
+
+        if ($claims === null) {
+            return null;
+        }
+
+        $expiration = $claims['exp'] ?? null;
+
+        return is_numeric($expiration) ? (int) $expiration : null;
+    }
+
+    /**
+     * Get the user ID from a validated access token.
+     */
+    public function getUserId(string $token): ?int
+    {
+        $claims = $this->getValidatedClaims($token);
+
+        if ($claims === null) {
+            return null;
+        }
+
+        $userId = $claims['sub'] ?? null;
+
+        if (
+            ! is_numeric($userId)
+            || (int) $userId <= 0
+        ) {
+            return null;
+        }
+
+        return (int) $userId;
+    }
 }
