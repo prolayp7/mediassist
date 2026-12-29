@@ -26,10 +26,19 @@ final class AuthenticationServiceTest extends CIUnitTestCase
     {
         parent::setUp();
 
+        $jwtService = new \App\Services\JwtService(
+            'mediassist-test-secret-key-at-least-32-characters',
+            'https://mediassist.local',
+            'mediassist-api',
+            900,
+            0
+        );
+
         $this->authenticationService = new AuthenticationService(
             new UserModel(),
             new RoleModel(),
-            new PermissionModel()
+            new PermissionModel(),
+            $jwtService
         );
     }
 
@@ -119,6 +128,82 @@ final class AuthenticationServiceTest extends CIUnitTestCase
         $this->assertArrayNotHasKey(
             'password_hash',
             $result['user']
+        );
+    }
+
+    public function testFilterAcceptsValidToken(): void
+    {
+        $jwtService = new JwtService(
+            self::SECRET,
+            'https://mediassist.local',
+            'mediassist-api',
+            900,
+            0
+        );
+
+        $token = $jwtService->generateAccessToken($this->userId);
+
+        $filter = new AuthenticationFilter(
+            $jwtService,
+            new UserModel()
+        );
+
+        $request = service('request');
+        $request->setHeader(
+            'Authorization',
+            'Bearer ' . $token['access_token']
+        );
+
+        $response = $filter->before($request);
+
+        $this->assertNull($response);
+
+        $authenticatedUser = $request->getServer(
+            'AUTHENTICATED_USER'
+        );
+
+        $this->assertIsArray($authenticatedUser);
+        $this->assertSame($this->userId, (int) $authenticatedUser['id']);
+    }
+
+    public function testAuthenticateReturnsRoleAndPermissionSlugs(): void
+    {
+        $userId = $this->createUser();
+
+        $this->db->table('roles')->insert([
+            'name' => 'Patient',
+            'slug' => 'patient',
+        ]);
+
+        $roleId = (int) $this->db->insertID();
+
+        $this->db->table('permissions')->insert([
+            'name' => 'View Doctors',
+            'slug' => 'doctors.view',
+            'module' => 'doctors',
+        ]);
+
+        $permissionId = (int) $this->db->insertID();
+
+        $this->db->table('user_roles')->insert([
+            'user_id' => $userId,
+            'role_id' => $roleId,
+        ]);
+
+        $this->db->table('role_permissions')->insert([
+            'role_id' => $roleId,
+            'permission_id' => $permissionId,
+        ]);
+
+        $result = $this->authenticationService->authenticate(
+            'patient@example.com',
+            'Password123!'
+        );
+
+        $this->assertContains('patient', $result['roles']);
+        $this->assertContains(
+            'doctors.view',
+            $result['permissions']
         );
     }
 }
