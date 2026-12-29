@@ -11,7 +11,8 @@ use App\Models\{
 use App\Services\{
     AuthenticationService,
     JwtService,
-    RefreshTokenService
+    RefreshTokenService,
+    PasswordChangeService
 };
 use CodeIgniter\HTTP\ResponseInterface;
 
@@ -23,6 +24,8 @@ class AuthController extends BaseController
 
     private const REFRESH_COOKIE_PATH = '/api/v1/auth';
 
+    private PasswordChangeService $passwordChangeService;
+
     public function __construct()
     {
         $this->authenticationService = new AuthenticationService(
@@ -32,6 +35,8 @@ class AuthController extends BaseController
             new JwtService(),
             new RefreshTokenService()
         );
+
+        $this->passwordChangeService = new PasswordChangeService();
     }
 
     /**
@@ -448,6 +453,127 @@ class AuthController extends BaseController
         }
     }
 
+
+    /**
+     * POST /api/v1/auth/change-password
+     */
+    public function changePassword(): ResponseInterface
+    {
+        $payload = $this->request->getJSON(true);
+
+        if (! is_array($payload)) {
+            return $this->response
+                ->setStatusCode(400)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Invalid request body.',
+                ]);
+        }
+
+        $rules = [
+            'current_password' => 'required|string',
+            'new_password' => 'required|string|min_length[12]',
+            'new_password_confirmation' => 'required|string',
+        ];
+
+        if (! $this->validateData($payload, $rules)) {
+            return $this->response
+                ->setStatusCode(422)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Validation failed.',
+                    'errors' => $this->validator->getErrors(),
+                ]);
+        }
+
+        $currentPassword = $payload['current_password'];
+        $newPassword = $payload['new_password'];
+        $confirmation = $payload['new_password_confirmation'];
+
+        if ($newPassword !== $confirmation) {
+            return $this->response
+                ->setStatusCode(422)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Password confirmation does not match.',
+                ]);
+        }
+
+        if (mb_strlen($newPassword) < 12) {
+            return $this->response
+                ->setStatusCode(422)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'New password must contain at least 12 characters.',
+                ]);
+        }
+
+        $userId = (int) $this->request->getServer(
+            'AUTHENTICATED_USER_ID'
+        );
+
+        if ($userId <= 0) {
+            return $this->response
+                ->setStatusCode(401)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Unauthenticated.',
+                ]);
+        }
+
+        $result = $this->passwordChangeService->changePassword(
+            $userId,
+            $currentPassword,
+            $newPassword,
+            $this->requestContext()
+        );
+
+        if (! $result['success']) {
+            $reason = $result['reason'] ?? 'operation_failed';
+
+            $responses = [
+                'invalid_current_password' => [
+                    400,
+                    'Current password is incorrect.',
+                ],
+                'same_password' => [
+                    422,
+                    'New password must be different from the current password.',
+                ],
+                'password_too_short' => [
+                    422,
+                    'New password must contain at least 12 characters.',
+                ],
+                'invalid_user' => [
+                    401,
+                    'Unauthenticated.',
+                ],
+            ];
+
+            [$statusCode, $message] = $responses[$reason] ?? [
+                500,
+                'Unable to change password. Please try again.',
+            ];
+
+            return $this->response
+                ->setStatusCode($statusCode)
+                ->setJSON([
+                    'success' => false,
+                    'message' => $message,
+                ]);
+        }
+
+        // Invalidate the browser's refresh-token cookie.
+        $this->clearRefreshCookie();
+
+        return $this->response
+            ->setStatusCode(200)
+            ->setJSON([
+                'success' => true,
+                'message' => 'Password changed successfully. Please log in again.',
+            ]);
+    }
+
     /**
      * Get request metadata.
      */
@@ -471,7 +597,7 @@ class AuthController extends BaseController
             'value' => $token,
             'expire' => (int) env('REFRESH_TOKEN_TTL', 604800),
             'path' => self::REFRESH_COOKIE_PATH,
-            'secure' => ENVIRONMENT === 'production',
+            'secure' => $this->request->isSecure(),
             'httponly' => true,
             'samesite' => 'Lax',
         ]);
@@ -565,6 +691,57 @@ class AuthController extends BaseController
             ->setJSON([
                 'success' => false,
                 'message' => 'Too many requests. Please try again later.',
+            ]);
+    }
+
+    public function csrf()
+    {
+        $origin = rtrim(
+            trim($this->request->getHeaderLine('Origin')),
+            '/'
+        );
+
+        $allowedOrigins = array_filter(
+            array_map(
+                static fn ($value) => rtrim(trim($value), '/'),
+                explode(
+                    ',',
+                    (string) env('MEDIASSIST_ALLOWED_ORIGINS', '')
+                )
+            )
+        );
+
+        if (
+            $origin === '' ||
+            ! in_array($origin, $allowedOrigins, true)
+        ) {
+            return $this->response
+                ->setStatusCode(403)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Origin not allowed.',
+                ]);
+        }
+
+        $csrfService = new \App\Services\CsrfService();
+        $token = $csrfService->generateToken();
+
+        $this->response->setCookie(
+            'mediassist_csrf_token',
+            $token,
+            3600,
+            '',
+            '/api/v1/auth',
+            '',
+            $this->request->isSecure(),
+            false,
+            'Lax'
+        );
+
+        return $this->response
+            ->setJSON([
+                'success' => true,
+                'csrf_token' => $token,
             ]);
     }
 }

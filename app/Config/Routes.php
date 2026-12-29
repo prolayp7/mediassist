@@ -3,50 +3,85 @@
 use CodeIgniter\Router\RouteCollection;
 
 /** @var RouteCollection $routes */
-$routes->get('/', 'Home::index');
 
+$routes->get('/', 'Home::index');
 
 $routes->group('api/v1', [
     'namespace' => 'App\Controllers\Api',
 ], static function ($routes) {
 
-    // Public endpoint
-    $routes->post('auth/login', 'AuthController::login');    
+    /*
+    |--------------------------------------------------------------------------
+    | Authentication Routes
+    |--------------------------------------------------------------------------
+    */
 
-    $routes->post('auth/refresh','AuthController::refresh');
+    $routes->group('auth', static function ($routes) {
 
-    $routes->post('logout','AuthController::logout',['filter' => 'auth']);
+        // Public authentication endpoints
+        $routes->post('login', 'AuthController::login');
 
-    // Password management
-    $routes->post(
-        'forgot-password',
-        'AuthController::forgotPassword'
-    );
+        $routes->get('csrf', 'AuthController::csrf');
 
-    $routes->post(
-        'reset-password',
-        'AuthController::resetPassword'
-    );
+        $routes->post('refresh', 'AuthController::refresh', [
+            'filter' => 'csrf-protection',
+        ]);
 
-    // Authenticated endpoints
-    $routes->group('auth', ['filter' => 'auth'], static function ($routes) {
-        $routes->get('me', 'AuthController::me');
+        $routes->post('logout', 'AuthController::logout', [
+            'filter' => ['auth', 'csrf-protection'],
+        ]);
+
+        // Password management
+        $routes->post(
+            'forgot-password',
+            'AuthController::forgotPassword'
+        );
+
+        $routes->post(
+            'reset-password',
+            'AuthController::resetPassword'
+        );
+
+        $routes->post('change-password', 'AuthController::changePassword', [
+            'filter' => 'auth',
+        ]);
+
+        // Authenticated endpoints
+        $routes->get('me', 'AuthController::me', [
+            'filter' => 'auth',
+        ]);
     });
 
-    // Patient endpoints
+
+    /*
+    |--------------------------------------------------------------------------
+    | Patient Routes
+    |--------------------------------------------------------------------------
+    */
+
     $routes->group('patients', [
         'filter' => ['auth', 'permission:patients.view'],
     ], static function ($routes) {
+
         $routes->get('', 'PatientController::index');
-        $routes->get('(:num)', 'PatientController::show/$1');
+
+        $routes->get(
+            '(:num)',
+            'PatientController::show/$1'
+        );
     });
 
-    // User management routes
+
+    /*
+    |--------------------------------------------------------------------------
+    | User Management Routes
+    |--------------------------------------------------------------------------
+    */
+
     $routes->group('users', [
         'filter' => ['auth'],
     ], static function ($routes) {
 
-        // View users
         $routes->get(
             '',
             'UserController::index',
@@ -59,28 +94,24 @@ $routes->group('api/v1', [
             ['filter' => 'permission:users.view']
         );
 
-        // Create user
         $routes->post(
             '',
             'UserController::create',
             ['filter' => 'permission:users.create']
         );
 
-        // Update user
         $routes->put(
             '(:num)',
             'UserController::update/$1',
             ['filter' => 'permission:users.update']
         );
 
-        // Deactivate user
         $routes->patch(
             '(:num)/deactivate',
             'UserController::deactivate/$1',
             ['filter' => 'permission:users.deactivate']
         );
 
-        // Assign roles
         $routes->put(
             '(:num)/roles',
             'UserController::assignRoles/$1',
