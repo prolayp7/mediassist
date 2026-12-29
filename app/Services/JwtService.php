@@ -1,0 +1,208 @@
+<?php
+
+namespace App\Services;
+
+use Firebase\JWT\JWT;
+use Firebase\JWT\Key;
+use Throwable;
+use InvalidArgumentException;
+use RuntimeException;
+
+class JwtService
+{
+    private const ALGORITHM = 'HS256';
+    private const TOKEN_TYPE = 'access';
+
+    private string $secret;
+    private string $issuer;
+    private string $audience;
+    private int $accessTokenTtl;
+    private int $leeway;
+
+    public function __construct(
+        ?string $secret = null,
+        ?string $issuer = null,
+        ?string $audience = null,
+        ?int $accessTokenTtl = null,
+        ?int $leeway = null
+    ) {
+        $this->secret = $secret ?? (string) env('JWT_SECRET', '');
+        $this->issuer = $issuer ?? (string) env(
+            'JWT_ISSUER',
+            'https://mediassist.local'
+        );
+        $this->audience = $audience ?? (string) env(
+            'JWT_AUDIENCE',
+            'mediassist-api'
+        );
+        $this->accessTokenTtl = $accessTokenTtl ?? (int) env(
+            'JWT_ACCESS_TOKEN_TTL',
+            900
+        );
+        $this->leeway = $leeway ?? (int) env('JWT_LEEWAY', 0);
+    }
+
+    /**
+     * Generate an access token for an authenticated user.
+     */
+    public function generateAccessToken(int $userId): array
+    {
+        if ($userId <= 0) {
+            throw new InvalidArgumentException(
+                'A valid user ID is required.'
+            );
+        }
+
+        $this->validateConfiguration();
+
+        $issuedAt = time();
+        $expiresAt = $issuedAt + $this->accessTokenTtl;
+
+        $payload = [
+            'iss'       => $this->issuer,
+            'aud'       => $this->audience,
+            'sub'       => (string) $userId,
+            'iat'       => $issuedAt,
+            'nbf'       => $issuedAt,
+            'exp'       => $expiresAt,
+            'jti'       => bin2hex(random_bytes(16)),
+            'token_use' => self::TOKEN_TYPE,
+        ];
+
+        $token = JWT::encode(
+            $payload,
+            $this->secret,
+            self::ALGORITHM
+        );
+
+        return [
+            'access_token' => $token,
+            'token_type'   => 'Bearer',
+            'expires_in'   => $this->accessTokenTtl,
+            'expires_at'   => $expiresAt,
+        ];
+    }
+
+    /**
+     * Validate an access token.
+     *
+     * Returns decoded claims when valid, otherwise null.
+     */
+    public function validateAccessToken(string $token): ?array
+    {
+        if (trim($token) === '') {
+            return null;
+        }
+
+        try {
+            $this->validateConfiguration();
+
+            $previousLeeway = JWT::$leeway;
+            JWT::$leeway = $this->leeway;
+
+            try {
+                $decoded = JWT::decode(
+                    $token,
+                    new Key($this->secret, self::ALGORITHM)
+                );
+            } finally {
+                JWT::$leeway = $previousLeeway;
+            }
+
+            $claims = (array) $decoded;
+
+            if (!$this->validateClaims($claims)) {
+                return null;
+            }
+
+            return $claims;
+        } catch (Throwable $exception) {
+            // Do not expose JWT validation details to API clients.
+            return null;
+        }
+    }
+
+    /**
+     * Validate application-specific JWT claims.
+     */
+    private function validateClaims(array $claims): bool
+    {
+        if (($claims['iss'] ?? null) !== $this->issuer) {
+            return false;
+        }
+
+        $tokenAudience = $claims['aud'] ?? null;
+
+        $audienceMatches = is_string($tokenAudience)
+            ? $tokenAudience === $this->audience
+            : (
+                is_array($tokenAudience)
+                && in_array($this->audience, $tokenAudience, true)
+            );
+
+        if (!$audienceMatches) {
+            return false;
+        }
+
+        if (($claims['token_use'] ?? null) !== self::TOKEN_TYPE) {
+            return false;
+        }
+
+        if (
+            !isset($claims['sub'])
+            || !is_string($claims['sub'])
+            || !ctype_digit($claims['sub'])
+            || (int) $claims['sub'] <= 0
+        ) {
+            return false;
+        }
+
+        if (
+            !isset($claims['jti'])
+            || !is_string($claims['jti'])
+            || $claims['jti'] === ''
+        ) {
+            return false;
+        }
+
+        if (
+            !isset($claims['iat'])
+            || !is_int($claims['iat'])
+            || !isset($claims['nbf'])
+            || !is_int($claims['nbf'])
+            || !isset($claims['exp'])
+            || !is_int($claims['exp'])
+        ) {
+            return false;
+        }
+
+        if ($claims['exp'] <= $claims['iat']) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Validate JWT configuration.
+     */
+    private function validateConfiguration(): void
+    {
+        if (strlen($this->secret) < 32) {
+            throw new RuntimeException(
+                'JWT_SECRET must contain at least 32 characters.'
+            );
+        }
+
+        if (
+            $this->issuer === ''
+            || $this->audience === ''
+            || $this->accessTokenTtl <= 0
+            || $this->leeway < 0
+        ) {
+            throw new RuntimeException(
+                'JWT configuration is invalid.'
+            );
+        }
+    }
+}
