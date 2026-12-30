@@ -65,6 +65,13 @@
                 </span>
             </div>
 
+            <div class="text-center mt-4">
+                <span class="text-muted small">New to MediAssist?</span>
+                <a href="<?= base_url('register') ?>" class="small">
+                    Create Patient Account
+                </a>
+            </div>
+
         </div>
     </div>
 </div>

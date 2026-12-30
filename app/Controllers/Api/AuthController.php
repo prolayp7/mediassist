@@ -41,6 +41,258 @@ class AuthController extends BaseController
         $this->auditLogService = new AuditLogService();
     }
 
+    public function register()
+    {
+        $db = \Config\Database::connect();
+
+        $firstName = trim((string) $this->request->getPost('first_name'));
+        $lastName = trim((string) $this->request->getPost('last_name'));
+        $email = strtolower(trim((string) $this->request->getPost('email')));
+        $dateOfBirth = trim((string) $this->request->getPost('date_of_birth'));
+        $gender = trim((string) $this->request->getPost('gender'));
+        $address = trim((string) $this->request->getPost('address'));
+        $password = (string) $this->request->getPost('password');
+        $confirmPassword = (string) $this->request->getPost('confirm_password');
+
+        // Validate required fields.
+        $errors = [];
+
+        if ($firstName === '' || mb_strlen($firstName) > 100) {
+            $errors['first_name'] = 'First name is required and must not exceed 100 characters.';
+        }
+
+        if ($lastName === '' || mb_strlen($lastName) > 100) {
+            $errors['last_name'] = 'Last name is required and must not exceed 100 characters.';
+        }
+
+        if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $errors['email'] = 'Please enter a valid email address.';
+        }
+
+        if (! in_array($gender, ['male', 'female', 'other'], true)) {
+            $errors['gender'] = 'Please select a valid gender.';
+        }
+
+        if ($address === '') {
+            $errors['address'] = 'Address is required.';
+        }
+
+        if (strlen($password) < 12 || strlen($password) > 72) {
+            $errors['password'] = 'Password must contain between 12 and 72 characters.';
+        }
+
+        if ($password !== $confirmPassword) {
+            $errors['confirm_password'] = 'Passwords do not match.';
+        }
+
+        // Validate date of birth and minimum age.
+        $dob = \DateTimeImmutable::createFromFormat('!Y-m-d', $dateOfBirth);
+
+        if (
+            ! $dob ||
+            $dob->format('Y-m-d') !== $dateOfBirth ||
+            $dob > new \DateTimeImmutable('today') ||
+            $dob->diff(new \DateTimeImmutable('today'))->y < 18
+        ) {
+            $errors['date_of_birth'] = 'You must be at least 18 years old to register.';
+        }
+
+        if ($errors !== []) {
+            return $this->response
+                ->setStatusCode(422)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Please correct the highlighted fields.',
+                    'errors'  => $errors,
+                ]);
+        }
+
+        // Check for an existing account.
+        $userModel = new \App\Models\UserModel($db);
+
+        if ($userModel->findByEmail($email)) {
+            return $this->response
+                ->setStatusCode(409)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'An account with this email address already exists.',
+                    'errors'  => [
+                        'email' => 'This email address is already registered.',
+                    ],
+                ]);
+        }
+
+        // Validate optional profile picture.
+        $profilePicture = $this->request->getFile('profile_picture');
+        $profilePicturePath = null;
+        $uploadedFilePath = null;
+
+        if ($profilePicture && $profilePicture->getError() !== UPLOAD_ERR_NO_FILE) {
+            if (! $profilePicture->isValid()) {
+                return $this->response
+                    ->setStatusCode(422)
+                    ->setJSON([
+                        'success' => false,
+                        'message' => 'The profile picture upload is invalid.',
+                    ]);
+            }
+
+            if ($profilePicture->getSizeByUnit('kb') > 2048) {
+                return $this->response
+                    ->setStatusCode(422)
+                    ->setJSON([
+                        'success' => false,
+                        'message' => 'Profile picture must not exceed 2 MB.',
+                    ]);
+            }
+
+            $allowedMimeTypes = [
+                'image/jpeg',
+                'image/png',
+                'image/webp',
+            ];
+
+            $mimeType = $profilePicture->getMimeType();
+
+            if (! in_array($mimeType, $allowedMimeTypes, true)) {
+                return $this->response
+                    ->setStatusCode(422)
+                    ->setJSON([
+                        'success' => false,
+                        'message' => 'Only JPG, PNG and WEBP images are allowed.',
+                    ]);
+            }
+
+            // Verify that the uploaded file is actually an image.
+            $imageInfo = getimagesize($profilePicture->getTempName());
+
+            if (
+                $imageInfo === false ||
+                ! in_array($imageInfo['mime'], $allowedMimeTypes, true)
+            ) {
+                return $this->response
+                    ->setStatusCode(422)
+                    ->setJSON([
+                        'success' => false,
+                        'message' => 'The uploaded file is not a valid image.',
+                    ]);
+            }
+        }
+
+        $uploadDirectory = WRITEPATH . 'uploads/patient-profiles';
+
+        if (! is_dir($uploadDirectory) &&
+            ! mkdir($uploadDirectory, 0750, true) &&
+            ! is_dir($uploadDirectory)
+        ) {
+            return $this->response
+                ->setStatusCode(500)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Unable to prepare profile picture storage.',
+                ]);
+        }
+
+        // Start one transaction for all database records.
+        $db->transBegin();
+
+        try {
+            $roleModel = new \App\Models\RoleModel($db);
+            $patientProfileModel = new \App\Models\PatientProfileModel($db);
+
+            $patientRole = $roleModel->findBySlug('patient');
+
+            if (! $patientRole) {
+                throw new \RuntimeException('Patient role is not configured.');
+            }
+
+            // Move the validated image into private application storage.
+            if ($profilePicture && $profilePicture->isValid()) {
+                $newFileName = $profilePicture->getRandomName();
+
+                $profilePicture->move($uploadDirectory, $newFileName);
+
+                $uploadedFilePath = $uploadDirectory . DIRECTORY_SEPARATOR . $newFileName;
+                $profilePicturePath = 'uploads/patient-profiles/' . $newFileName;
+            }
+
+            // Create user account.
+            $userId = $userModel->insert([
+                'name'              => $firstName . ' ' . $lastName,
+                'email'             => $email,
+                'password_hash'     => password_hash($password, PASSWORD_DEFAULT),
+                'token_version'     => 0,
+                'phone'             => null,
+                'status'            => 'active',
+                'email_verified_at' => null,
+            ], true);
+
+            if (! $userId) {
+                throw new \RuntimeException('Unable to create user account.');
+            }
+
+            // Create patient profile.
+            $profileId = $patientProfileModel->insert([
+                'user_id'         => $userId,
+                'date_of_birth'   => $dateOfBirth,
+                'gender'          => $gender,
+                'address'         => $address,
+                'profile_picture' => $profilePicturePath,
+            ], true);
+
+            if (! $profileId) {
+                throw new \RuntimeException('Unable to create patient profile.');
+            }
+
+            // Assign the patient role.
+            $roleAssigned = $db->table('user_roles')->insert([
+                'user_id'    => $userId,
+                'role_id'    => $patientRole['id'],
+                'created_at' => date('Y-m-d H:i:s'),
+            ]);
+
+            if (! $roleAssigned) {
+                throw new \RuntimeException('Unable to assign patient role.');
+            }
+
+            if ($db->transStatus() === false || ! $db->transCommit()) {
+                throw new \RuntimeException('Registration transaction failed.');
+            }
+
+            return $this->response
+                ->setStatusCode(201)
+                ->setJSON([
+                    'success' => true,
+                    'message' => 'Your patient account has been created successfully. You can now sign in.',
+                    'data'    => [
+                        'user_id' => $userId,
+                        'name'    => $firstName . ' ' . $lastName,
+                        'email'   => $email,
+                        'role'    => 'patient',
+                    ],
+                ]);
+
+        } catch (\Throwable $exception) {
+            $db->transRollback();
+
+            // Remove the uploaded image if database registration failed.
+            if ($uploadedFilePath && is_file($uploadedFilePath)) {
+                unlink($uploadedFilePath);
+            }
+
+            log_message('error', 'Patient registration failed: {message}', [
+                'message' => $exception->getMessage(),
+            ]);
+
+            return $this->response
+                ->setStatusCode(500)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Unable to complete registration. Please try again.',
+                ]);
+        }
+    }
+
     /**
      * POST /api/v1/auth/login
      */

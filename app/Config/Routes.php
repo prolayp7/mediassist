@@ -20,7 +20,13 @@ $routes->get(
 
 // Public authentication page.
 $routes->get('login', 'Home::login');
-
+$routes->get('forgot-password', 'Home::forgotPassword');
+$routes->get('register', 'Home::register');
+$routes->get(
+    'consultations/(:num)',
+    'Home::consultationDetails/$1',
+    ['filter' => 'web-auth']
+);
 
 /*
 |--------------------------------------------------------------------------
@@ -49,6 +55,10 @@ $routes->group('api/v1', [
             'AuthController::csrf'
         );
 
+        $routes->post('register', 'AuthController::register', [
+            'filter' => 'csrf-protection:required',
+        ]);
+
         // Login - CSRF always required.
         $routes->post(
             'login',
@@ -69,6 +79,8 @@ $routes->group('api/v1', [
             'AuthController::logout',
             ['filter' => ['auth', 'csrf-protection']]
         );
+
+        
 
         // Password management.
         $routes->post(

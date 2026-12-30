@@ -11,10 +11,67 @@ class Home extends BaseController
         ]);
     }
 
-    public function index(): string
+
+    public function register(): string
     {
-        return view('dashboard/index', [
-            'title' => 'Dashboard | MediAssist',
+        return view('auth/register', [
+            'title' => 'Registartion | MediAssist',
+        ]);
+    }
+
+    public function index()
+    {
+        $userId = $this->request->getServer('AUTHENTICATED_USER_ID');
+
+        if (!$userId) {
+            return redirect()->to('/login');
+        }
+
+        $authorizationService = new \App\Services\AuthorizationService();
+
+        // Admin and Super Admin share the administration dashboard.
+        if (
+            $authorizationService->hasRole($userId, 'super-admin')
+            || $authorizationService->hasRole($userId, 'admin')
+        ) {
+            return view('dashboard/admin', [
+                'title' => 'Admin Dashboard | MediAssist',
+            ]);
+        }
+
+        // Doctor dashboard.
+        if ($authorizationService->hasRole($userId, 'doctor')) {
+            return view('dashboard/doctor', [
+                'title' => 'Doctor Dashboard | MediAssist',
+            ]);
+        }
+
+        // Patient dashboard.
+        if ($authorizationService->hasRole($userId, 'patient')) {
+            return view('dashboard/patient', [
+                'title' => 'Patient Dashboard | MediAssist',
+            ]);
+        }
+
+        // Authenticated user without an assigned dashboard role.
+        return $this->response
+            ->setStatusCode(403)
+            ->setBody(view('errors/html/error_403'));
+    }
+
+    public function forgotPassword()
+    {
+        return view('auth/forgot_password', [
+            'title' => 'Forgot Password | MediAssist',
+        ]);
+    }
+
+
+    public function consultationDetails(int $id)
+    {
+        return view('consultations/show', [
+            'title' => 'Consultation Details | MediAssist',
+            'appointmentId' => $id,
         ]);
     }
 
