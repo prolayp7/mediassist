@@ -2,16 +2,45 @@
 
 namespace App\Services;
 
+use App\Models\{DoctorAvailabilitySettingModel,DoctorWeeklyAvailabilityModel,DoctorAvailabilityExceptionModel,AppointmentModel};
+use CodeIgniter\Database\{BaseConnection,Database};
+
 use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
 use InvalidArgumentException;
-use App\Models\AppointmentModel;
 
 class AvailabilitySlotService
 {
 
-    private ?AppointmentModel $appointmentModel = null;
+   
+    private BaseConnection $db;
+    private DoctorAvailabilitySettingModel $settingModel;
+    private DoctorWeeklyAvailabilityModel $weeklyModel;
+    private DoctorAvailabilityExceptionModel $exceptionModel;
+    private AppointmentModel $appointmentModel;
+
+    public function __construct(
+        ?BaseConnection $db = null,
+        ?DoctorAvailabilitySettingModel $settingModel = null,
+        ?DoctorWeeklyAvailabilityModel $weeklyModel = null,
+        ?DoctorAvailabilityExceptionModel $exceptionModel = null,
+        ?AppointmentModel $appointmentModel = null
+    ) {
+        $this->db = $db ?? Database::connect();
+
+        $this->settingModel = $settingModel
+            ?? new DoctorAvailabilitySettingModel($this->db);
+
+        $this->weeklyModel = $weeklyModel
+            ?? new DoctorWeeklyAvailabilityModel($this->db);
+
+        $this->exceptionModel = $exceptionModel
+            ?? new DoctorAvailabilityExceptionModel($this->db);
+
+        $this->appointmentModel = $appointmentModel
+            ?? new AppointmentModel($this->db);
+    }
 
     /**
      * Create and validate an IANA timezone.
@@ -639,10 +668,6 @@ class AvailabilitySlotService
             "+{$bufferMinutes} minutes"
         );
 
-        if ($this->appointmentModel === null) {
-            $this->appointmentModel = new AppointmentModel();
-        }
-
         return $this->appointmentModel
             ->findDoctorOverlappingAppointments(
                 $doctorProfileId,
@@ -760,4 +785,221 @@ class AvailabilitySlotService
             $bufferMinutes
         );
     }
+
+
+    /**
+     * Generate available appointment slots for a doctor and local date.
+     *
+     * This method is read-only. It does not reserve or create appointments.
+     */
+    public function getAvailableSlots(
+        int $doctorProfileId,
+        string $date,
+        ?DateTimeImmutable $nowUtc = null
+    ): array {
+        if ($doctorProfileId <= 0) {
+            throw new InvalidArgumentException(
+                'Invalid doctor profile ID.'
+            );
+        }
+
+        // 1. Retrieve doctor availability settings.
+        $settings = $this->settingModel
+            ->findByDoctorProfileId($doctorProfileId);
+
+        if ($settings === null) {
+            throw new DomainException(
+                'Doctor availability settings have not been configured.'
+            );
+        }
+
+        $timezoneName = $settings['timezone'] ?? null;
+
+        if (!is_string($timezoneName) || trim($timezoneName) === '') {
+            throw new DomainException(
+                'Doctor availability timezone is not configured.'
+            );
+        }
+
+        $timezone = $this->createTimezone($timezoneName);
+
+        // 2. Validate the requested local date.
+        $this->validateLocalDate($date, $timezone);
+
+        $appointmentDuration = filter_var(
+            $settings['appointment_duration_minutes'] ?? null,
+            FILTER_VALIDATE_INT
+        );
+
+        $bufferMinutes = filter_var(
+            $settings['buffer_minutes'] ?? null,
+            FILTER_VALIDATE_INT
+        );
+
+        if (
+            $appointmentDuration === false
+            || $appointmentDuration < 5
+            || $appointmentDuration > 240
+        ) {
+            throw new DomainException(
+                'Invalid doctor appointment duration configuration.'
+            );
+        }
+
+        if (
+            $bufferMinutes === false
+            || $bufferMinutes < 0
+            || $bufferMinutes > 1440
+        ) {
+            throw new DomainException(
+                'Invalid doctor appointment buffer configuration.'
+            );
+        }
+
+        $result = [
+            'doctor_profile_id' => $doctorProfileId,
+            'date' => $date,
+            'timezone' => $timezoneName,
+            'appointment_duration_minutes' => $appointmentDuration,
+            'buffer_minutes' => $bufferMinutes,
+            'slots' => [],
+        ];
+
+        // 3. Inactive availability settings produce no slots.
+        if ((int) ($settings['is_active'] ?? 0) !== 1) {
+            return $result;
+        }
+
+        // 4. Retrieve weekly schedules applicable to this date.
+        $weeklyPeriods = $this->weeklyModel
+            ->findApplicableByDoctorAndDate(
+                $doctorProfileId,
+                $date
+            );
+
+        // 5. Retrieve exceptions for this date.
+        $exceptions = $this->exceptionModel
+            ->findByDoctorAndDate(
+                $doctorProfileId,
+                $date
+            );
+
+        // 6. Resolve the effective local working intervals.
+        $intervals = $this->resolveEffectiveIntervals(
+            $date,
+            $timezone,
+            $weeklyPeriods,
+            $exceptions
+        );
+
+        if ($intervals === []) {
+            return $result;
+        }
+
+        // 7. Retrieve existing blocking appointments.
+        $appointments = $this->getAppointmentsForLocalDate(
+            $doctorProfileId,
+            $date,
+            $timezone,
+            $bufferMinutes
+        );
+
+        $utcTimezone = new DateTimeZone('UTC');
+
+        $nowUtc = ($nowUtc ?? new DateTimeImmutable('now', $utcTimezone))
+            ->setTimezone($utcTimezone);
+
+        $durationSeconds = $appointmentDuration * 60;
+        $bufferSeconds = $bufferMinutes * 60;
+        $stepSeconds = $durationSeconds + $bufferSeconds;
+
+        // 8. Generate candidate slots.
+        foreach ($intervals as $interval) {
+            $intervalStart = $this->timeToSeconds(
+                $interval['start_time']
+            );
+
+            $intervalEnd = $this->timeToSeconds(
+                $interval['end_time']
+            );
+
+            for (
+                $candidateStart = $intervalStart;
+                $candidateStart + $durationSeconds <= $intervalEnd;
+                $candidateStart += $stepSeconds
+            ) {
+                $candidateEnd = $candidateStart + $durationSeconds;
+
+                $localStartTime = $this->secondsToTime(
+                    $candidateStart
+                );
+
+                $localEndTime = $this->secondsToTime(
+                    $candidateEnd
+                );
+
+                try {
+                    // 9. Convert candidate boundaries to UTC.
+                    $candidateStartUtc = $this->convertLocalDateTimeToUtc(
+                        $date,
+                        $localStartTime,
+                        $timezone
+                    );
+
+                    $candidateEndUtc = $this->convertLocalDateTimeToUtc(
+                        $date,
+                        $localEndTime,
+                        $timezone
+                    );
+                } catch (InvalidArgumentException $e) {
+                    // Skip nonexistent or ambiguous DST wall-clock times.
+                    continue;
+                }
+
+                // Ignore slots that have already started.
+                if ($candidateStartUtc <= $nowUtc) {
+                    continue;
+                }
+
+                // 10. Check existing appointment conflicts.
+                if ($this->hasAppointmentConflict(
+                    $candidateStartUtc,
+                    $candidateEndUtc,
+                    $appointments,
+                    $bufferMinutes
+                )) {
+                    continue;
+                }
+
+                $localStart = $this->convertUtcToLocal(
+                    $candidateStartUtc,
+                    $timezone
+                );
+
+                $localEnd = $this->convertUtcToLocal(
+                    $candidateEndUtc,
+                    $timezone
+                );
+
+                $result['slots'][] = [
+                    'local_start_at' => $localStart->format(
+                        'Y-m-d\TH:i:sP'
+                    ),
+                    'local_end_at' => $localEnd->format(
+                        'Y-m-d\TH:i:sP'
+                    ),
+                    'start_at_utc' => $candidateStartUtc->format(
+                        'Y-m-d\TH:i:s\Z'
+                    ),
+                    'end_at_utc' => $candidateEndUtc->format(
+                        'Y-m-d\TH:i:s\Z'
+                    ),
+                ];
+            }
+        }
+
+        return $result;
+    }
+
+    
 }
