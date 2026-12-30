@@ -3,7 +3,10 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
-use App\Services\{DoctorAvailabilityService,AvailabilitySlotService};
+use App\Services\{
+    AvailabilitySlotPublishingService,
+    DoctorAvailabilityService,
+};
 use CodeIgniter\HTTP\ResponseInterface;
 use InvalidArgumentException;
 use DomainException;
@@ -15,7 +18,7 @@ use Throwable;
 class DoctorAvailabilityController extends BaseController
 {
     private ?DoctorAvailabilityService $availabilityService = null;
-    private ?AvailabilitySlotService $slotService = null;
+    private ?AvailabilitySlotPublishingService $publishedSlotService = null;
 
     /**
      * Get the availability service.
@@ -28,13 +31,10 @@ class DoctorAvailabilityController extends BaseController
 
 
 
-    /**
-     * Get the availability slot service.
-     */
-    private function slotAvailability(): AvailabilitySlotService
+    private function publishedSlots(): AvailabilitySlotPublishingService
     {
-        return $this->slotService
-            ??= new AvailabilitySlotService();
+        return $this->publishedSlotService
+            ??= new AvailabilitySlotPublishingService();
     }
 
 
@@ -580,7 +580,7 @@ class DoctorAvailabilityController extends BaseController
 
             $this->validateSlotDate($date);
 
-            $result = $this->slotAvailability()->getAvailableSlots(
+            $result = $this->publishedSlots()->publishAndListAvailableSlots(
                 $doctorProfileId,
                 $date
             );

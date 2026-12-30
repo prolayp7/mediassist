@@ -1,0 +1,267 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\PaymentModel;
+use CodeIgniter\Database\BaseConnection;
+use Config\Database;
+use DomainException;
+use RuntimeException;
+use Stripe\Exception\ApiErrorException;
+use Stripe\StripeClient;
+use Throwable;
+
+class StripePaymentService
+{
+    private BaseConnection $db;
+    private PaymentModel $paymentModel;
+    private ?StripeClient $stripeClient;
+
+    public function __construct(
+        ?BaseConnection $db = null,
+        ?PaymentModel $paymentModel = null,
+        ?StripeClient $stripeClient = null
+    ) {
+        $this->db = $db ?? Database::connect();
+        $this->paymentModel = $paymentModel ?? new PaymentModel($this->db);
+        $this->stripeClient = $stripeClient;
+    }
+
+    /**
+     * Create or retrieve the idempotent PaymentIntent for a patient's payment.
+     *
+     * The amount and currency always come from the persisted payment row.
+     */
+    public function createPaymentIntent(
+        int $paymentId,
+        int $actorUserId
+    ): array {
+        if ($paymentId <= 0 || $actorUserId <= 0) {
+            throw new DomainException('Invalid payment request.');
+        }
+
+        $payment = $this->db->query(
+            'SELECT
+                p.*,
+                a.appointment_number,
+                a.status AS appointment_status,
+                a.availability_slot_id,
+                pp.user_id AS patient_user_id,
+                s.status AS slot_status,
+                s.hold_expires_at
+            FROM payments p
+            INNER JOIN appointments a ON a.id = p.appointment_id
+            INNER JOIN patient_profiles pp
+                ON pp.id = a.patient_profile_id
+            INNER JOIN availability_slots s
+                ON s.id = a.availability_slot_id
+            WHERE p.id = ?
+            LIMIT 1',
+            [$paymentId]
+        )->getRowArray();
+
+        if (
+            $payment === null
+            || (int) $payment['patient_user_id'] !== $actorUserId
+        ) {
+            throw new DomainException('Payment not found.');
+        }
+
+        if (
+            $payment['appointment_status'] !== 'pending_payment'
+            || $payment['slot_status'] !== 'held'
+            || $payment['hold_expires_at'] === null
+            || strtotime($payment['hold_expires_at'] . ' UTC') <= time()
+        ) {
+            throw new DomainException(
+                'This payment hold has expired. Choose an available slot again.'
+            );
+        }
+
+        if (in_array(
+            $payment['status'],
+            [
+                PaymentModel::STATUS_SUCCEEDED,
+                PaymentModel::STATUS_REFUNDED,
+            ],
+            true
+        )) {
+            throw new DomainException(
+                'This payment can no longer be started.'
+            );
+        }
+
+        $publishableKey = env('STRIPE_PUBLISHABLE_KEY');
+        if (
+            !is_string($publishableKey)
+            || !str_starts_with($publishableKey, 'pk_test_')
+        ) {
+            throw new RuntimeException(
+                'Stripe test publishable key is not configured.'
+            );
+        }
+
+        $stripe = $this->stripe();
+        $stripeIdempotencyKey = 'consultation-payment-' . $paymentId;
+
+        try {
+            $intent = $stripe->paymentIntents->create([
+                'amount' => (int) $payment['amount_minor'],
+                'currency' => strtolower($payment['currency']),
+                'automatic_payment_methods' => [
+                    'enabled' => true,
+                ],
+                'metadata' => [
+                    'payment_id' => (string) $paymentId,
+                    'appointment_id' => (string) $payment['appointment_id'],
+                    'appointment_number' => (string) $payment['appointment_number'],
+                ],
+            ], [
+                'idempotency_key' => $stripeIdempotencyKey,
+            ]);
+        } catch (ApiErrorException $e) {
+            log_message(
+                'error',
+                'Stripe PaymentIntent creation failed for payment {paymentId}: {message}',
+                [
+                    'paymentId' => $paymentId,
+                    'message' => $e->getMessage(),
+                ]
+            );
+
+            throw new RuntimeException(
+                'Unable to initialize payment with Stripe. Please try again.',
+                0,
+                $e
+            );
+        }
+
+        if (
+            !is_string($intent->client_secret)
+            || $intent->client_secret === ''
+        ) {
+            throw new RuntimeException(
+                'Stripe did not return a payment client secret.'
+            );
+        }
+
+        $this->db->transBegin();
+        $transactionRolledBack = false;
+
+        try {
+            $lockedPayment = $this->db->query(
+                'SELECT
+                    p.status AS payment_status,
+                    a.status AS appointment_status,
+                    s.status AS slot_status,
+                    s.hold_expires_at
+                FROM payments p
+                INNER JOIN appointments a ON a.id = p.appointment_id
+                INNER JOIN availability_slots s
+                    ON s.id = a.availability_slot_id
+                WHERE p.id = ?
+                FOR UPDATE',
+                [$paymentId]
+            )->getRowArray();
+
+            if (
+                $lockedPayment === null
+                || $lockedPayment['appointment_status'] !== 'pending_payment'
+                || $lockedPayment['slot_status'] !== 'held'
+                || $lockedPayment['hold_expires_at'] === null
+                || strtotime($lockedPayment['hold_expires_at'] . ' UTC') <= time()
+            ) {
+                $this->db->transRollback();
+                $transactionRolledBack = true;
+                try {
+                    $stripe->paymentIntents->cancel($intent->id, [], [
+                        'idempotency_key' =>
+                            'cancel-expired-consultation-payment-' . $paymentId,
+                    ]);
+                } catch (ApiErrorException $e) {
+                    log_message(
+                        'error',
+                        'Unable to cancel expired Stripe PaymentIntent for payment {paymentId}: {message}',
+                        [
+                            'paymentId' => $paymentId,
+                            'message' => $e->getMessage(),
+                        ]
+                    );
+                }
+
+                throw new DomainException(
+                    'This payment hold expired before payment could start. Choose another slot.'
+                );
+            }
+
+            $status = $this->localStatusForStripeIntent($intent->status);
+            if (!$this->paymentModel->update($paymentId, [
+                'stripe_payment_intent_id' => $intent->id,
+                'status' => $status,
+            ])) {
+                throw new RuntimeException(
+                    'Unable to save Stripe payment details.'
+                );
+            }
+
+            if (!$this->db->transCommit()) {
+                throw new RuntimeException(
+                    'Unable to save Stripe payment details.'
+                );
+            }
+        } catch (Throwable $e) {
+            if (!$transactionRolledBack) {
+                $this->db->transRollback();
+            }
+            throw $e;
+        }
+
+        return [
+            'payment_id' => $paymentId,
+            'payment_intent_id' => $intent->id,
+            'client_secret' => $intent->client_secret,
+            'publishable_key' => $publishableKey,
+            'amount_minor' => (int) $payment['amount_minor'],
+            'currency' => strtoupper($payment['currency']),
+            'status' => $this->localStatusForStripeIntent($intent->status),
+            'hold_expires_at' => $payment['hold_expires_at'],
+        ];
+    }
+
+    private function stripe(): StripeClient
+    {
+        if ($this->stripeClient !== null) {
+            return $this->stripeClient;
+        }
+
+        $secretKey = env('STRIPE_SECRET_KEY');
+        if (
+            !is_string($secretKey)
+            || !str_starts_with($secretKey, 'sk_test_')
+        ) {
+            throw new RuntimeException(
+                'Stripe test secret key is not configured.'
+            );
+        }
+
+        return $this->stripeClient = new StripeClient($secretKey);
+    }
+
+    private function localStatusForStripeIntent(?string $status): string
+    {
+        return match ($status) {
+            'requires_payment_method' =>
+                PaymentModel::STATUS_REQUIRES_PAYMENT_METHOD,
+            'requires_action', 'requires_confirmation' =>
+                PaymentModel::STATUS_REQUIRES_ACTION,
+            'processing' =>
+                PaymentModel::STATUS_PROCESSING,
+            'succeeded' =>
+                PaymentModel::STATUS_SUCCEEDED,
+            'canceled' =>
+                PaymentModel::STATUS_CANCELLED,
+            default =>
+                PaymentModel::STATUS_PENDING,
+        };
+    }
+}

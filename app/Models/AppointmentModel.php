@@ -17,6 +17,7 @@ class AppointmentModel extends Model
         'appointment_number',
         'patient_profile_id',
         'doctor_profile_id',
+        'availability_slot_id',
         'scheduled_start_at',
         'scheduled_end_at',
         'timezone',
@@ -42,11 +43,14 @@ class AppointmentModel extends Model
      * Supported appointment statuses.
      */
     public const STATUS_PENDING   = 'pending';
+    public const STATUS_PENDING_PAYMENT = 'pending_payment';
     public const STATUS_CONFIRMED = 'confirmed';
     public const STATUS_REJECTED  = 'rejected';
     public const STATUS_CANCELLED = 'cancelled';
     public const STATUS_COMPLETED = 'completed';
     public const STATUS_NO_SHOW   = 'no_show';
+    public const STATUS_EXPIRED  = 'expired';
+    public const STATUS_REFUNDED = 'refunded';
 
     /**
      * Supported consultation modes.
@@ -61,11 +65,14 @@ class AppointmentModel extends Model
     {
         return [
             self::STATUS_PENDING,
+            self::STATUS_PENDING_PAYMENT,
             self::STATUS_CONFIRMED,
             self::STATUS_REJECTED,
             self::STATUS_CANCELLED,
             self::STATUS_COMPLETED,
             self::STATUS_NO_SHOW,
+            self::STATUS_EXPIRED,
+            self::STATUS_REFUNDED,
         ];
     }
 
@@ -78,6 +85,7 @@ class AppointmentModel extends Model
     {
         return [
             self::STATUS_PENDING,
+            self::STATUS_PENDING_PAYMENT,
             self::STATUS_CONFIRMED,
         ];
     }

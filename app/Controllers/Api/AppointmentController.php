@@ -3,7 +3,7 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
-use App\Services\AppointmentService;
+use App\Services\{AppointmentService,SlotHoldService};
 use CodeIgniter\HTTP\ResponseInterface;
 use App\Exceptions\IdempotencyConflictException;
 use DomainException;
@@ -14,22 +14,23 @@ use Throwable;
 class AppointmentController extends BaseController
 {
     private AppointmentService $appointmentService;
+    private SlotHoldService $slotHoldService;
 
     public function __construct()
     {
         $this->appointmentService = new AppointmentService();
+        $this->slotHoldService = new SlotHoldService();
     }
 
     /**
-     * POST /api/v1/appointments
+     * POST /api/v1/appointments/hold
      *
-     * Book an appointment.
+     * Hold a published slot and create its server-priced Stripe PaymentIntent.
      */
-    public function create(): ResponseInterface
+    public function hold(): ResponseInterface
     {
         try {
             $data = $this->getJsonPayload();
-
             if ($data === null) {
                 return $this->errorResponse(
                     'A valid JSON request body is required.',
@@ -37,47 +38,55 @@ class AppointmentController extends BaseController
                 );
             }
 
-            $appointment = $this->appointmentService
-                ->createAppointment(
-                    $this->getActorUserId(),
-                    $data,
-                    $this->requestContext()
-                );
+            $booking = $this->slotHoldService->createHoldAndPayment(
+                $this->getActorUserId(),
+                $data,
+                $this->requestContext()
+            );
 
             return $this->response->setStatusCode(201)->setJSON([
                 'success' => true,
-                'message' => 'Appointment created successfully.',
-                'data' => $appointment,
+                'message' => 'The slot is held for 10 minutes. Complete payment to confirm the consultation.',
+                'data' => $booking,
             ]);
-
         } catch (InvalidArgumentException $e) {
             return $this->errorResponse($e->getMessage(), 422);
-
         } catch (IdempotencyConflictException $e) {
-            return $this->response
-                ->setStatusCode(409)
-                ->setJSON([
-                    'status'  => 'error',
-                    'message' => $e->getMessage(),
-                ]);
+            return $this->errorResponse($e->getMessage(), 409);
         } catch (DomainException $e) {
-            return $this->handleDomainException($e);
+            $statusCode = str_starts_with(
+                $e->getMessage(),
+                'Only patients'
+            ) || str_starts_with(
+                $e->getMessage(),
+                'Patient account'
+            ) ? 403 : 409;
 
+            return $this->errorResponse($e->getMessage(), $statusCode);
         } catch (RuntimeException $e) {
             return $this->handleRuntimeException($e);
-
         } catch (Throwable $e) {
             log_message(
                 'error',
-                '[AppointmentController::create] {message}',
+                '[AppointmentController::hold] {message}',
                 ['message' => $e->getMessage()]
             );
 
             return $this->errorResponse(
-                'Unable to create appointment.',
+                'Unable to hold this consultation slot.',
                 500
             );
         }
+    }
+
+    /**
+     * POST /api/v1/appointments
+     *
+     * Create a slot hold and payment intent.
+     */
+    public function create(): ResponseInterface
+    {
+        return $this->hold();
     }
 
     /**

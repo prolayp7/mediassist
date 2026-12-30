@@ -75,6 +75,7 @@
 
     function statusBadge(status) {
         const variants = {
+            pending_payment: 'warning',
             pending: 'warning',
             confirmed: 'success',
             rejected: 'danger',

@@ -152,6 +152,18 @@
                     <div id="doctorSelectedSlotInfo"
                          class="small text-primary mb-3"></div>
 
+                    <div id="doctorStripePaymentSection"
+                         class="border rounded p-3 mb-3 d-none">
+                        <label for="doctorStripeCard" class="form-label">
+                            Card details
+                        </label>
+                        <div id="doctorStripeCard"
+                             class="form-control py-3"></div>
+                        <div id="doctorStripeCardError"
+                             class="small text-danger mt-2"
+                             role="alert"></div>
+                    </div>
+
                     <div class="row g-3">
                         <div class="col-sm-6">
                             <label for="doctorBookingMode" class="form-label">
@@ -190,5 +202,6 @@
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
+<script src="https://js.stripe.com/v3/"></script>
 <script src="<?= base_url('assets/js/pages/doctors.js') ?>"></script>
 <?= $this->endSection() ?>

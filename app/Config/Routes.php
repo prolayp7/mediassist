@@ -399,6 +399,14 @@ $routes->group('api/v1', [
 
     $routes->group('appointments', static function ($routes) {
 
+        // Hold one published slot and create its server-priced payment intent.
+        $routes->post('hold', 'AppointmentController::hold', [
+            'filter' => [
+                'auth',
+                'csrf-protection',
+            ],
+        ]);
+
         // Create appointment
         $routes->post('', 'AppointmentController::create', [
             'filter' => [

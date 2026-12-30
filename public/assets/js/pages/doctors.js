@@ -20,6 +20,9 @@
         timezone: 'UTC',
         slotRequestId: 0,
         idempotencyKey: null,
+        payment: null,
+        stripe: null,
+        cardElement: null,
         isSubmitting: false,
         submitted: false
     };
@@ -202,6 +205,12 @@
         booking.selectedSlot = null;
         booking.timezone = 'UTC';
         booking.idempotencyKey = null;
+        if (booking.cardElement) {
+            booking.cardElement.unmount();
+        }
+        booking.payment = null;
+        booking.stripe = null;
+        booking.cardElement = null;
         booking.isSubmitting = false;
         booking.submitted = false;
         booking.slotRequestId++;
@@ -213,9 +222,11 @@
         $('#doctorSelectedSlotInfo').text('');
         $('#doctorBookingReason').val('');
         $('#doctorBookingMode').val('in_person');
+        $('#doctorStripePaymentSection').addClass('d-none');
+        $('#doctorStripeCardError').text('');
         $('#doctorBookingSubmit')
             .prop('disabled', true)
-            .text('Request appointment');
+            .text('Continue to payment');
     }
 
     function renderDoctorDetails(doctor) {
@@ -253,6 +264,7 @@
 
         const today = localDateString();
         $('#doctorBookingDate').attr('min', today).val(today);
+        $('#doctorBookingDate').prop('disabled', false);
     }
 
     function showBookingAlert(message, variant = 'danger') {
@@ -318,7 +330,15 @@
         booking.slots = [];
         booking.selectedSlot = null;
         booking.idempotencyKey = null;
+        if (booking.cardElement) {
+            booking.cardElement.unmount();
+        }
+        booking.payment = null;
+        booking.stripe = null;
+        booking.cardElement = null;
         booking.submitted = false;
+        $('#doctorStripePaymentSection').addClass('d-none');
+        $('#doctorStripeCardError').text('');
         $('#doctorBookingAlert').addClass('d-none').text('');
         $('#doctorSelectedSlotInfo').text('');
         $('#doctorBookingSubmit').prop('disabled', true);
@@ -369,6 +389,26 @@
         return `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
     }
 
+    function mountStripeCard(payment) {
+        if (typeof window.Stripe !== 'function') {
+            throw new Error('Secure card payment could not be loaded. Please refresh and try again.');
+        }
+
+        booking.stripe = window.Stripe(payment.publishable_key);
+        const elements = booking.stripe.elements();
+        booking.cardElement = elements.create('card', {
+            hidePostalCode: true
+        });
+        booking.cardElement.mount('#doctorStripeCard');
+        booking.cardElement.on('change', event => {
+            $('#doctorStripeCardError').text(event.error?.message || '');
+        });
+        $('#doctorStripePaymentSection').removeClass('d-none');
+        $('#doctorBookingSubmit').text(
+            `Pay ${formatFee(payment.amount_minor / 100)}`
+        );
+    }
+
     async function submitAppointment() {
         if (
             !booking.doctor
@@ -382,37 +422,88 @@
         booking.isSubmitting = true;
         booking.idempotencyKey ||= newIdempotencyKey();
         const $submit = $('#doctorBookingSubmit');
-        $submit.prop('disabled', true).text('Submitting request...');
-        $('#doctorBookingDate, #doctorBookingMode, #doctorBookingReason')
-            .prop('disabled', true);
+        $submit.prop('disabled', true).text(
+            booking.payment ? 'Processing payment...' : 'Preparing payment...'
+        );
         $('#doctorBookingAlert').addClass('d-none').text('');
 
         try {
-            const response = await MediAssistAPI.request('/appointments', {
-                method: 'POST',
-                body: JSON.stringify({
-                    doctor_profile_id: Number(booking.doctor.doctor_profile_id),
-                    scheduled_start_at: booking.selectedSlot.start_at_utc,
-                    scheduled_end_at: booking.selectedSlot.end_at_utc,
-                    timezone: booking.timezone,
-                    consultation_mode: $('#doctorBookingMode').val(),
-                    reason_for_visit: $('#doctorBookingReason').val().trim() || null,
-                    idempotency_key: booking.idempotencyKey
-                })
-            });
+            if (!booking.payment) {
+                const response = await MediAssistAPI.request('/appointments/hold', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        availability_slot_id: Number(
+                            booking.selectedSlot.availability_slot_id
+                        ),
+                        consultation_mode: $('#doctorBookingMode').val(),
+                        reason_for_visit: $('#doctorBookingReason').val().trim() || null,
+                        idempotency_key: booking.idempotencyKey
+                    })
+                });
 
-            const appointment = response.data?.appointment || response.data || {};
-            const reference = appointment.appointment_number
-                ? ` Reference: ${appointment.appointment_number}.`
-                : '';
-            booking.submitted = true;
-            booking.selectedSlot = null;
-            renderAvailableSlots();
-            $('#doctorSelectedSlotInfo').text('');
-            showBookingAlert(
-                `Appointment request submitted and pending doctor confirmation.${reference}`,
-                'success'
-            );
+                const payment = response.data?.payment;
+                if (
+                    !payment
+                    || !payment.client_secret
+                    || !payment.publishable_key
+                ) {
+                    throw new Error('The server did not return the payment details.');
+                }
+
+                mountStripeCard(payment);
+                booking.payment = payment;
+                $('#doctorBookingDate').prop('disabled', true);
+                $('#doctorBookingSlots .doctor-time-slot').prop('disabled', true);
+                showBookingAlert(
+                    'Your selected time is held for 10 minutes. Enter your card details, then select Pay.',
+                    'warning'
+                );
+                return;
+            }
+
+            const { error, paymentIntent } =
+                await booking.stripe.confirmCardPayment(
+                    booking.payment.client_secret,
+                    {
+                        payment_method: {
+                            card: booking.cardElement
+                        }
+                    }
+                );
+
+            if (error) {
+                $('#doctorStripeCardError').text(
+                    error.message || 'Card payment could not be completed.'
+                );
+                return;
+            }
+
+            if (paymentIntent?.status === 'succeeded') {
+                booking.submitted = true;
+                booking.selectedSlot = null;
+                booking.cardElement.unmount();
+                booking.cardElement = null;
+                $('#doctorStripePaymentSection').addClass('d-none');
+                renderAvailableSlots();
+                $('#doctorSelectedSlotInfo').text('');
+                $('#doctorBookingSubmit').prop('disabled', true);
+                showBookingAlert(
+                    'Payment was received. Your appointment will be confirmed after secure server verification.',
+                    'success'
+                );
+            } else if (paymentIntent?.status === 'processing') {
+                booking.submitted = true;
+                $('#doctorBookingSubmit').prop('disabled', true);
+                showBookingAlert(
+                    'Your payment is processing. Do not submit it again; the appointment will be confirmed after server verification.',
+                    'warning'
+                );
+            } else {
+                showBookingAlert(
+                    'Payment needs another step. Follow the instructions from your bank and try again.',
+                    'warning'
+                );
+            }
         } catch (error) {
             const message = error.status === 401
                 ? 'Your session has expired. Please sign in again.'
@@ -423,11 +514,15 @@
             );
         } finally {
             booking.isSubmitting = false;
-            $('#doctorBookingDate, #doctorBookingMode, #doctorBookingReason')
-                .prop('disabled', false);
-            $submit
-                .prop('disabled', !booking.selectedSlot || booking.submitted)
-                .text('Request appointment');
+            if (!booking.submitted) {
+                $submit
+                    .prop('disabled', !booking.selectedSlot)
+                    .text(
+                        booking.payment
+                            ? `Pay ${formatFee(booking.payment.amount_minor / 100)}`
+                            : 'Continue to payment'
+                    );
+            }
         }
     }
 
@@ -553,10 +648,16 @@
         });
 
         $('#doctorBookingDate').on('change', function () {
+            if (booking.payment) {
+                return;
+            }
             loadAvailableSlots();
         });
 
         $('#doctorBookingSlots').on('click', '[data-slot-index]', function () {
+            if (booking.payment) {
+                return;
+            }
             const slot = booking.slots[Number($(this).attr('data-slot-index'))];
             if (!slot || booking.isSubmitting || booking.submitted) {
                 return;
@@ -564,12 +665,22 @@
 
             booking.selectedSlot = slot;
             booking.idempotencyKey = null;
+            if (booking.cardElement) {
+                booking.cardElement.unmount();
+            }
+            booking.payment = null;
+            booking.stripe = null;
+            booking.cardElement = null;
+            $('#doctorStripePaymentSection').addClass('d-none');
+            $('#doctorStripeCardError').text('');
             $('#doctorBookingAlert').addClass('d-none').text('');
             renderAvailableSlots();
             $('#doctorSelectedSlotInfo').text(
                 `Selected: ${formatSlotTime(slot.start_at_utc, booking.timezone)}`
             );
-            $('#doctorBookingSubmit').prop('disabled', false);
+            $('#doctorBookingSubmit')
+                .prop('disabled', false)
+                .text('Continue to payment');
         });
 
         $('#doctorBookingSubmit').on('click', submitAppointment);
