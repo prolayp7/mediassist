@@ -122,3 +122,7 @@
 </div>
 
 <?= $this->endSection() ?>
+
+<?= $this->section('scripts') ?>
+<script src="<?= base_url('assets/js/pages/auth/register.js') ?>"></script>
+<?= $this->endSection() ?>

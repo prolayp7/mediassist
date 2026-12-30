@@ -77,3 +77,7 @@
 </div>
 
 <?= $this->endSection() ?>
+
+<?= $this->section('scripts') ?>
+<script src="<?= base_url('assets/js/pages/auth/login.js') ?>"></script>
+<?= $this->endSection() ?>
