@@ -114,6 +114,11 @@ $routes->group('api/v1', [
         ]);
     });
 
+    // Stripe verifies this endpoint using the raw request body and signature.
+    $routes->post(
+        'webhooks/stripe',
+        'StripeWebhookController::receive'
+    );
 
     // --------------------------------------------------------
     // PATIENT ROUTES
