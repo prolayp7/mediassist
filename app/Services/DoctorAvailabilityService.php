@@ -11,6 +11,7 @@ use DateTimeZone;
 use DomainException;
 use InvalidArgumentException;
 use RuntimeException;
+use App\Exceptions\{AuthorizationException,ResourceNotFoundException};
 use Throwable;
 
 class DoctorAvailabilityService
@@ -75,7 +76,7 @@ class DoctorAvailabilityService
         $doctor = $this->doctorProfileModel->find($doctorProfileId);
 
         if ($doctor === null) {
-            throw new DomainException(
+            throw new ResourceNotFoundException(
                 'Doctor profile not found.'
             );
         }
@@ -95,7 +96,7 @@ class DoctorAvailabilityService
             return $doctor;
         }
 
-        throw new DomainException(
+        throw new AuthorizationException(
             'You are not authorized to manage this doctor availability.'
         );
     }
@@ -1019,9 +1020,15 @@ class DoctorAvailabilityService
             [$doctorProfileId]
         );
 
-        if ($query === false || $query->getNumRows() !== 1) {
-            throw new DomainException(
-                'Doctor profile not found or could not be locked.'
+        if ($query === false) {
+            throw new RuntimeException(
+                'Unable to lock doctor availability record.'
+            );
+        }
+
+        if ($query->getNumRows() !== 1) {
+            throw new ResourceNotFoundException(
+                'Doctor profile not found.'
             );
         }
 

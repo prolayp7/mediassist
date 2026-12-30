@@ -8,6 +8,8 @@ use CodeIgniter\HTTP\ResponseInterface;
 use InvalidArgumentException;
 use DomainException;
 use RuntimeException;
+use App\Exceptions\{AuthorizationException,ResourceNotFoundException};
+use JsonException;
 use Throwable;
 
 class DoctorAvailabilityController extends BaseController
@@ -94,8 +96,29 @@ class DoctorAvailabilityController extends BaseController
     /**
      * Handle controller exceptions consistently.
      */
-    private function handleException(Throwable $e): ResponseInterface
+    private function handleException(Throwable $e)
     {
+        if ($e instanceof JsonException) {
+            return $this->errorResponse(
+                $e->getMessage(),
+                400
+            );
+        }
+
+        if ($e instanceof AuthorizationException) {
+            return $this->errorResponse(
+                $e->getMessage(),
+                403
+            );
+        }
+
+        if ($e instanceof ResourceNotFoundException) {
+            return $this->errorResponse(
+                $e->getMessage(),
+                404
+            );
+        }
+
         if ($e instanceof InvalidArgumentException) {
             return $this->errorResponse(
                 $e->getMessage(),
@@ -106,31 +129,31 @@ class DoctorAvailabilityController extends BaseController
         if ($e instanceof DomainException) {
             return $this->errorResponse(
                 $e->getMessage(),
-                403
+                409
             );
         }
 
         if ($e instanceof RuntimeException) {
             log_message(
                 'error',
-                'Doctor availability operation failed: {message}',
+                'Doctor availability API error: {message}',
                 ['message' => $e->getMessage()]
             );
 
             return $this->errorResponse(
-                'Unable to complete the availability operation.',
+                'Unable to process the availability request.',
                 500
             );
         }
 
         log_message(
             'error',
-            'Unexpected doctor availability error: {message}',
+            'Unexpected doctor availability API error: {message}',
             ['message' => $e->getMessage()]
         );
 
         return $this->errorResponse(
-            'An unexpected error occurred.',
+            'An unexpected server error occurred.',
             500
         );
     }
@@ -138,19 +161,15 @@ class DoctorAvailabilityController extends BaseController
     /**
      * PUT /api/v1/doctors/{id}/availability/settings
      */
-    public function saveSettings(string $id): ResponseInterface
+    public function saveSettings(string $id)
     {
         try {
             $doctorProfileId = $this->validateDoctorProfileId($id);
             $actorUserId = $this->authenticatedUserId();
 
-            $data = $this->request->getJSON(true);
+            $data = $this->getJsonObject();
 
-            if (!is_array($data)) {
-                throw new InvalidArgumentException(
-                    'Invalid JSON request body.'
-                );
-            }
+            $this->validateSettingsPayload($data);
 
             $result = $this->availability()->saveSettings(
                 $doctorProfileId,
@@ -159,19 +178,18 @@ class DoctorAvailabilityController extends BaseController
             );
 
             return $this->successResponse(
-                $result,
-                'Doctor availability settings saved successfully.'
+                'Doctor availability settings saved successfully.',
+                $result
             );
-
         } catch (Throwable $e) {
             return $this->handleException($e);
         }
     }
-
-    /**
+    
+     /**
      * GET /api/v1/doctors/{id}/availability/settings
      */
-    public function getSettings(string $id): ResponseInterface
+    public function getSettings(string $id)
     {
         try {
             $doctorProfileId = $this->validateDoctorProfileId($id);
@@ -183,48 +201,44 @@ class DoctorAvailabilityController extends BaseController
             );
 
             return $this->successResponse(
-                $result,
-                'Doctor availability settings retrieved successfully.'
+                'Doctor availability settings retrieved successfully.',
+                $result
             );
-
         } catch (Throwable $e) {
             return $this->handleException($e);
         }
     }
 
+   
+
     /**
      * PUT /api/v1/doctors/{id}/availability/weekly
      */
-    public function replaceWeeklyAvailability(
-        string $id
-    ): ResponseInterface {
+    public function replaceWeeklyAvailability(string $id)
+    {
         try {
             $doctorProfileId = $this->validateDoctorProfileId($id);
             $actorUserId = $this->authenticatedUserId();
 
-            $data = $this->request->getJSON(true);
+            $data = $this->getJsonObject();
 
-            if (
-                !is_array($data)
-                || !isset($data['periods'])
-                || !is_array($data['periods'])
-            ) {
-                throw new InvalidArgumentException(
-                    'The periods field must be an array.'
-                );
-            }
+            $this->assertAllowedFields($data, ['periods']);
+
+            $periods = $this->validateRecordList(
+                $data,
+                'periods'
+            );
 
             $result = $this->availability()->replaceWeeklyAvailability(
                 $doctorProfileId,
                 $actorUserId,
-                $data['periods']
+                $periods
             );
 
             return $this->successResponse(
-                $result,
-                'Weekly availability replaced successfully.'
+                'Weekly availability replaced successfully.',
+                $result
             );
-
         } catch (Throwable $e) {
             return $this->handleException($e);
         }
@@ -233,9 +247,8 @@ class DoctorAvailabilityController extends BaseController
     /**
      * GET /api/v1/doctors/{id}/availability/weekly
      */
-    public function getWeeklyAvailability(
-        string $id
-    ): ResponseInterface {
+    public function getWeeklyAvailability(string $id)
+    {
         try {
             $doctorProfileId = $this->validateDoctorProfileId($id);
             $actorUserId = $this->authenticatedUserId();
@@ -246,10 +259,9 @@ class DoctorAvailabilityController extends BaseController
             );
 
             return $this->successResponse(
-                $result,
-                'Weekly availability retrieved successfully.'
+                'Weekly availability retrieved successfully.',
+                $result
             );
-
         } catch (Throwable $e) {
             return $this->handleException($e);
         }
@@ -261,35 +273,33 @@ class DoctorAvailabilityController extends BaseController
     public function replaceDateExceptions(
         string $id,
         string $date
-    ): ResponseInterface {
+    ) {
         try {
             $doctorProfileId = $this->validateDoctorProfileId($id);
             $actorUserId = $this->authenticatedUserId();
 
-            $data = $this->request->getJSON(true);
+            $this->validateExceptionDate($date);
 
-            if (
-                !is_array($data)
-                || !isset($data['exceptions'])
-                || !is_array($data['exceptions'])
-            ) {
-                throw new InvalidArgumentException(
-                    'The exceptions field must be an array.'
-                );
-            }
+            $data = $this->getJsonObject();
+
+            $this->assertAllowedFields($data, ['exceptions']);
+
+            $exceptions = $this->validateRecordList(
+                $data,
+                'exceptions'
+            );
 
             $result = $this->availability()->replaceDateExceptions(
                 $doctorProfileId,
                 $actorUserId,
                 $date,
-                $data['exceptions']
+                $exceptions
             );
 
             return $this->successResponse(
-                $result,
-                'Availability exceptions replaced successfully.'
+                'Date-specific availability exceptions replaced successfully.',
+                $result
             );
-
         } catch (Throwable $e) {
             return $this->handleException($e);
         }
@@ -301,10 +311,12 @@ class DoctorAvailabilityController extends BaseController
     public function getDateExceptions(
         string $id,
         string $date
-    ): ResponseInterface {
+    ) {
         try {
             $doctorProfileId = $this->validateDoctorProfileId($id);
             $actorUserId = $this->authenticatedUserId();
+
+            $this->validateExceptionDate($date);
 
             $result = $this->availability()->getDateExceptions(
                 $doctorProfileId,
@@ -313,12 +325,189 @@ class DoctorAvailabilityController extends BaseController
             );
 
             return $this->successResponse(
-                $result,
-                'Availability exceptions retrieved successfully.'
+                'Date-specific availability exceptions retrieved successfully.',
+                $result
             );
-
         } catch (Throwable $e) {
             return $this->handleException($e);
         }
+    }
+
+    private function getJsonObject(): array
+    {
+        $body = trim($this->request->getBody());
+
+        if ($body === '') {
+            throw new InvalidArgumentException(
+                'Request body is required.'
+            );
+        }
+
+        try {
+            $data = json_decode(
+                $body,
+                true,
+                512,
+                JSON_THROW_ON_ERROR
+            );
+        } catch (JsonException $e) {
+            throw new JsonException(
+                'Request body contains invalid JSON.',
+                0,
+                $e
+            );
+        }
+
+        // The API expects a JSON object, not a JSON array or scalar.
+        if (
+            !str_starts_with($body, '{')
+            || !is_array($data)
+        ) {
+            throw new InvalidArgumentException(
+                'Request body must be a JSON object.'
+            );
+        }
+
+        return $data;
+    }
+
+
+    private function assertAllowedFields(
+        array $data,
+        array $allowedFields
+    ): void {
+        $unknownFields = array_diff(
+            array_keys($data),
+            $allowedFields
+        );
+
+        if ($unknownFields !== []) {
+            throw new InvalidArgumentException(
+                'Unsupported request fields: '
+                . implode(', ', $unknownFields)
+            );
+        }
+    }
+
+
+    private function validateExceptionDate(string $date): void
+    {
+        $parsedDate = \DateTimeImmutable::createFromFormat(
+            '!Y-m-d',
+            $date
+        );
+
+        $errors = \DateTimeImmutable::getLastErrors();
+
+        if (
+            $parsedDate === false
+            || (
+                $errors !== false
+                && (
+                    $errors['warning_count'] > 0
+                    || $errors['error_count'] > 0
+                )
+            )
+            || $parsedDate->format('Y-m-d') !== $date
+        ) {
+            throw new InvalidArgumentException(
+                'Exception date must use the YYYY-MM-DD format.'
+            );
+        }
+    }
+
+
+    private function validateSettingsPayload(array $data): void
+    {
+        $allowedFields = [
+            'timezone',
+            'appointment_duration_minutes',
+            'buffer_minutes',
+            'is_active',
+        ];
+
+        $this->assertAllowedFields($data, $allowedFields);
+
+        if ($data === []) {
+            throw new InvalidArgumentException(
+                'At least one availability setting must be provided.'
+            );
+        }
+
+        if (
+            array_key_exists('timezone', $data)
+            && (
+                !is_string($data['timezone'])
+                || trim($data['timezone']) === ''
+            )
+        ) {
+            throw new InvalidArgumentException(
+                'Timezone must be a non-empty string.'
+            );
+        }
+
+        foreach (
+            ['appointment_duration_minutes', 'buffer_minutes']
+            as $field
+        ) {
+            if (
+                array_key_exists($field, $data)
+                && !(
+                    is_int($data[$field])
+                    || (
+                        is_string($data[$field])
+                        && ctype_digit($data[$field])
+                    )
+                )
+            ) {
+                throw new InvalidArgumentException(
+                    "{$field} must be an integer."
+                );
+            }
+        }
+
+        if (array_key_exists('is_active', $data)) {
+            $value = $data['is_active'];
+
+            if (
+                !is_bool($value)
+                && !in_array($value, [0, 1], true)
+            ) {
+                throw new InvalidArgumentException(
+                    'is_active must be a boolean or 0/1.'
+                );
+            }
+        }
+    }
+
+
+    private function validateRecordList(
+        array $data,
+        string $field
+    ): array {
+        if (
+            !array_key_exists($field, $data)
+            || !is_array($data[$field])
+        ) {
+            throw new InvalidArgumentException(
+                "{$field} must be an array."
+            );
+        }
+
+        foreach ($data[$field] as $index => $record) {
+            if (!is_array($record)) {
+                throw new InvalidArgumentException(
+                    "{$field}[{$index}] must be an object."
+                );
+            }
+
+            if (array_is_list($record)) {
+                throw new InvalidArgumentException(
+                    "{$field}[{$index}] must be a JSON object."
+                );
+            }
+        }
+
+        return $data[$field];
     }
 }
