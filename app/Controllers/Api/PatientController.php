@@ -7,6 +7,7 @@ use App\Services\PatientProfileService;
 use CodeIgniter\HTTP\ResponseInterface;
 use InvalidArgumentException;
 use RuntimeException;
+use DomainException; //This ensures authorization failures return HTTP 403 instead of being reported as server errors.
 use Throwable;
 
 class PatientController extends BaseController
@@ -131,8 +132,7 @@ class PatientController extends BaseController
                 );
             }
 
-            $profile = $this->patientProfileService
-                ->getProfileById($id);
+           $profile = $this->patientProfileService->getProfileById($id,$this->getActorUserId());
 
             return $this->response->setJSON([
                 'success' => true,
@@ -149,6 +149,11 @@ class PatientController extends BaseController
         } catch (RuntimeException $e) {
             return $this->handleRuntimeException($e);
 
+        } catch (DomainException $e) {
+            return $this->errorResponse(
+                $e->getMessage(),
+                403
+            );
         } catch (Throwable $e) {
             log_message(
                 'error',
@@ -229,6 +234,11 @@ class PatientController extends BaseController
         } catch (RuntimeException $e) {
             return $this->handleRuntimeException($e);
 
+        } catch (DomainException $e) {
+            return $this->errorResponse(
+                $e->getMessage(),
+                403
+            );
         } catch (Throwable $e) {
             log_message(
                 'error',
@@ -277,6 +287,11 @@ class PatientController extends BaseController
         } catch (RuntimeException $e) {
             return $this->handleRuntimeException($e);
 
+        } catch (DomainException $e) {
+            return $this->errorResponse(
+                $e->getMessage(),
+                403
+            );
         } catch (Throwable $e) {
             log_message(
                 'error',
@@ -355,6 +370,11 @@ class PatientController extends BaseController
         } catch (RuntimeException $e) {
             return $this->handleRuntimeException($e);
 
+        } catch (DomainException $e) {
+            return $this->errorResponse(
+                $e->getMessage(),
+                403
+            );
         } catch (Throwable $e) {
             log_message(
                 'error',

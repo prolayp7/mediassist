@@ -109,7 +109,7 @@ class PatientProfileService
 
             $this->commitOrFail();
 
-            return $this->getProfileById((int) $profileId);
+            return $this->getProfileResponseInternally($profileId);
 
         } catch (Throwable $e) {
             $this->db->transRollback();
@@ -119,18 +119,26 @@ class PatientProfileService
     }
 
     /**
-     * Retrieve a patient profile using an approved response structure.
+     * Retrieve an authorized patient profile.
      */
-    public function getProfileById(int $profileId): array
-    {
+    public function getProfileById(
+        int $profileId,
+        ?int $actorUserId = null
+    ): array {
         if ($profileId <= 0) {
             throw new InvalidArgumentException(
                 'A valid patient profile ID is required.'
             );
         }
 
+        if ($actorUserId === null || $actorUserId <= 0) {
+            throw new \DomainException(
+                'Authenticated user context is required.'
+            );
+        }
+
         $profile = $this->patientProfileModel
-            ->findProfileWithUser($profileId);
+            ->findByProfileId($profileId);
 
         if ($profile === null) {
             throw new RuntimeException(
@@ -138,8 +146,20 @@ class PatientProfileService
             );
         }
 
-        return $this->formatProfileResponse($profile);
+        $this->assertCanViewProfile($profile, $actorUserId);
+
+        $profileWithUser = $this->patientProfileModel
+            ->findProfileWithUser($profileId);
+
+        if ($profileWithUser === null) {
+            throw new RuntimeException(
+                'Patient profile not found.'
+            );
+        }
+
+        return $this->formatProfileResponse($profileWithUser);
     }
+    
 
     /**
      * Retrieve patient profile by user ID.
@@ -166,8 +186,6 @@ class PatientProfileService
 
     /**
      * Retrieve the authenticated patient's own profile.
-     *
-     * Requires the authenticated user to have the patient role.
      */
     public function getAuthenticatedPatientProfile(
         int $authenticatedUserId
@@ -182,12 +200,23 @@ class PatientProfileService
             $authenticatedUserId,
             'patient'
         )) {
-            throw new RuntimeException(
+            throw new \DomainException(
                 'Patient access is not authorized.'
             );
         }
 
-        return $this->getProfileByUserId($authenticatedUserId);
+        $profile = $this->patientProfileModel
+            ->findByUserId($authenticatedUserId);
+
+        if ($profile === null) {
+            throw new RuntimeException(
+                'Patient profile not found.'
+            );
+        }
+
+        return $this->getProfileResponseInternally(
+            (int) $profile['id']
+        );
     }
 
     /**
@@ -204,6 +233,26 @@ class PatientProfileService
                 'Invalid patient profile ID.'
             );
         }
+
+        if ($actorUserId === null || $actorUserId <= 0) {
+            throw new \DomainException(
+                'Authenticated user context is required.'
+            );
+        }
+
+        $profile = $this->patientProfileModel
+            ->findByProfileId($profileId);
+
+        if ($profile === null) {
+            throw new RuntimeException(
+                'Patient profile not found.'
+            );
+        }
+
+        $this->assertCanUpdateProfile(
+            $profile,
+            $actorUserId
+        );
 
         $profile = $this->patientProfileModel->findByProfileId($profileId);
 
@@ -247,7 +296,7 @@ class PatientProfileService
 
             $this->commitOrFail();
 
-            return $this->getProfileById($profileId);
+            return $this->getProfileResponseInternally($profileId);
 
         } catch (Throwable $e) {
             $this->db->transRollback();
@@ -454,5 +503,103 @@ class PatientProfileService
             $profile,
             array_flip($allowedFields)
         );
+    }
+
+
+    /**
+     * Verify whether the authenticated user can view a patient profile.
+     */
+    private function assertCanViewProfile(
+        array $profile,
+        int $actorUserId
+    ): void {
+        if ($actorUserId <= 0) {
+            throw new InvalidArgumentException(
+                'A valid authenticated user ID is required.'
+            );
+        }
+
+        // Patients can only view their own profiles.
+        if ($this->authorizationService->hasRole(
+            $actorUserId,
+            'patient'
+        )) {
+            if ((int) $profile['user_id'] !== $actorUserId) {
+                throw new \DomainException(
+                    'You are not authorized to access this patient profile.'
+                );
+            }
+
+            return;
+        }
+
+        // Non-patient users need the explicit view permission.
+        if (!$this->authorizationService->hasPermission(
+            $actorUserId,
+            'patients.view'
+        )) {
+            throw new \DomainException(
+                'You do not have permission to view patient profiles.'
+            );
+        }
+    }
+
+
+    /**
+     * Verify whether the authenticated user can update a patient profile.
+     */
+    private function assertCanUpdateProfile(
+        array $profile,
+        int $actorUserId
+    ): void {
+        if ($actorUserId <= 0) {
+            throw new InvalidArgumentException(
+                'A valid authenticated user ID is required.'
+            );
+        }
+
+        // Patient users can only update their own profiles.
+        if ($this->authorizationService->hasRole(
+            $actorUserId,
+            'patient'
+        )) {
+            if ((int) $profile['user_id'] !== $actorUserId) {
+                throw new \DomainException(
+                    'You are not authorized to update this patient profile.'
+                );
+            }
+
+            return;
+        }
+
+        // Other users need explicit management permission.
+        if (!$this->authorizationService->hasPermission(
+            $actorUserId,
+            'patients.manage'
+        )) {
+            throw new \DomainException(
+                'You do not have permission to update patient profiles.'
+            );
+        }
+    }
+
+
+    /**
+     * Retrieve and sanitize a profile internally.
+     *
+     * Authorization must already have been established by the caller.
+     */
+    private function getProfileResponseInternally(int $profileId): array
+    {
+        $profile = $this->patientProfileModel
+            ->findProfileWithUser($profileId);
+
+        if ($profile === null) {
+            throw new RuntimeException(
+                'Patient profile not found.'
+            );
+        }
+
+        return $this->formatProfileResponse($profile);
     }
 }
