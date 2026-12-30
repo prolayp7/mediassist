@@ -27,6 +27,7 @@ class DoctorAvailabilityController extends BaseController
     }
 
 
+
     /**
      * Get the availability slot service.
      */
@@ -564,6 +565,7 @@ class DoctorAvailabilityController extends BaseController
     {
         try {
             $doctorProfileId = $this->validateDoctorProfileId($id);
+            $this->assertPublicDoctorProfile($doctorProfileId);
 
             $date = $this->request->getGet('date');
 
@@ -589,6 +591,27 @@ class DoctorAvailabilityController extends BaseController
             );
         } catch (Throwable $e) {
             return $this->handleException($e);
+        }
+    }
+
+    private function assertPublicDoctorProfile(int $doctorProfileId): void
+    {
+        $isPublic = \Config\Database::connect()
+            ->table('doctor_profiles dp')
+            ->join('users u', 'u.id = dp.user_id', 'inner')
+            ->join('user_roles ur', 'ur.user_id = u.id', 'inner')
+            ->join('roles r', 'r.id = ur.role_id', 'inner')
+            ->where('dp.id', $doctorProfileId)
+            ->where('dp.verification_status', 'verified')
+            ->where('u.status', 'active')
+            ->where('u.deleted_at', null)
+            ->where('r.slug', 'doctor')
+            ->countAllResults() > 0;
+
+        if (!$isPublic) {
+            throw new ResourceNotFoundException(
+                'Doctor profile not found.'
+            );
         }
     }
 }

@@ -265,6 +265,12 @@ $routes->group('api/v1', [
             'filter' => 'auth',
         ]);
 
+        $routes->get(
+            '(:num)/availability/slots',
+            'DoctorAvailabilityController::getAvailableSlots/$1',
+            ['filter' => 'auth']
+        );
+
         $routes->get('', 'DoctorController::index', [
             'filter' => [
                 'auth',
@@ -380,8 +386,6 @@ $routes->group('api/v1', [
         // Get availability exceptions
         $routes->get('exceptions', 'DoctorAvailabilityController::getExceptions');
 
-        // Get available slots
-        $routes->get('slots', 'DoctorAvailabilityController::getSlots');
     });
 
 

@@ -18,6 +18,8 @@ class DatabaseSeeder extends Seeder
 
         $this->call('DoctorSeeder');
 
+        $this->call('DoctorAvailabilitySeeder');
+
         $this->call('PatientSeeder');
     }
 }

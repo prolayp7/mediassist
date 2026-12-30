@@ -3,7 +3,8 @@
 namespace App\Services;
 
 use App\Models\{DoctorAvailabilitySettingModel,DoctorWeeklyAvailabilityModel,DoctorAvailabilityExceptionModel,AppointmentModel};
-use CodeIgniter\Database\{BaseConnection,Database};
+use CodeIgniter\Database\BaseConnection;
+use Config\Database;
 
 use DateTimeImmutable;
 use DateTimeInterface;
@@ -806,7 +807,8 @@ class AvailabilitySlotService
 
         if ($settings === null) {
             throw new DomainException(
-                'Doctor availability settings have not been configured.'
+                'This doctor has not set up appointment times yet. '
+                . 'Please choose another doctor or check back later.'
             );
         }
 

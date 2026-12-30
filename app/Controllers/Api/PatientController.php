@@ -11,8 +11,7 @@ use Mpdf\Output\Destination;
 use RuntimeException;
 use DomainException; //This ensures authorization failures return HTTP 403 instead of being reported as server errors.
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
-use PhpOffice\PhpSpreadsheet\Settings;
-use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\{Settings,Spreadsheet};
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\Cache\Adapter\FilesystemAdapter;
 use Symfony\Component\Cache\Psr16Cache;

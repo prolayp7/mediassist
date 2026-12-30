@@ -89,6 +89,102 @@
             </div>
         </div>
     </div>
+
+    <div class="modal fade" id="doctorDetailsBookingModal" tabindex="-1"
+         aria-labelledby="doctorDetailsBookingTitle" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <div>
+                        <h5 class="modal-title" id="doctorDetailsBookingTitle">
+                            Doctor details
+                        </h5>
+                        <div id="doctorDetailsBookingSubtitle"
+                             class="small text-muted"></div>
+                    </div>
+                    <button type="button" class="btn-close"
+                            data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="doctorBookingAlert" class="alert d-none"
+                         role="alert"></div>
+
+                    <div class="row g-3 mb-4">
+                        <div class="col-sm-4">
+                            <div class="small text-muted">Experience</div>
+                            <div id="doctorBookingExperience" class="fw-semibold"></div>
+                        </div>
+                        <div class="col-sm-4">
+                            <div class="small text-muted">Consultation fee</div>
+                            <div id="doctorBookingFee" class="fw-semibold"></div>
+                        </div>
+                        <div class="col-sm-4">
+                            <div class="small text-muted">Specialization</div>
+                            <div id="doctorBookingSpecializations"></div>
+                        </div>
+                    </div>
+                    <p id="doctorBookingBiography" class="text-muted mb-4"></p>
+
+                    <hr>
+                    <h6 class="mb-1">Available appointment slots</h6>
+                    <p class="small text-muted mb-3">
+                        Select a date and a time to request an appointment.
+                    </p>
+
+                    <div class="row g-3 align-items-end mb-3">
+                        <div class="col-sm-6">
+                            <label for="doctorBookingDate" class="form-label">
+                                Date
+                            </label>
+                            <input type="date" id="doctorBookingDate"
+                                   class="form-control">
+                        </div>
+                        <div class="col-sm-6 small text-muted"
+                             id="doctorBookingTimezone"></div>
+                    </div>
+
+                    <div id="doctorBookingSlots" class="row g-2 mb-4"
+                         aria-live="polite">
+                        <div class="col-12 small text-muted">
+                            Choose a date to view available times.
+                        </div>
+                    </div>
+                    <div id="doctorSelectedSlotInfo"
+                         class="small text-primary mb-3"></div>
+
+                    <div class="row g-3">
+                        <div class="col-sm-6">
+                            <label for="doctorBookingMode" class="form-label">
+                                Consultation mode
+                            </label>
+                            <select id="doctorBookingMode" class="form-select">
+                                <option value="in_person">In person</option>
+                                <option value="video">Video consultation</option>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label for="doctorBookingReason" class="form-label">
+                                Reason for visit <span class="text-muted">(optional)</span>
+                            </label>
+                            <textarea id="doctorBookingReason"
+                                      class="form-control" rows="2"
+                                      maxlength="2000"
+                                      placeholder="Briefly describe what you need help with"></textarea>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer justify-content-between">
+                    <span class="small text-muted">
+                        Requests are pending until the doctor confirms.
+                    </span>
+                    <button type="button" id="doctorBookingSubmit"
+                            class="btn btn-primary" disabled>
+                        Request appointment
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
 </div>
 
 <?= $this->endSection() ?>
