@@ -823,7 +823,7 @@ class AvailabilitySlotService
         $timezone = $this->createTimezone($timezoneName);
 
         // 2. Validate the requested local date.
-        $this->validateLocalDate($date, $timezone);
+        $localDate = $this->validateLocalDate($date, $timezone);
 
         $appointmentDuration = filter_var(
             $settings['appointment_duration_minutes'] ?? null,
@@ -870,9 +870,11 @@ class AvailabilitySlotService
         }
 
         // 4. Retrieve weekly schedules applicable to this date.
+        $dayOfWeek = (int) $localDate->format('w');
         $weeklyPeriods = $this->weeklyModel
             ->findApplicableByDoctorAndDate(
                 $doctorProfileId,
+                $dayOfWeek,
                 $date
             );
 

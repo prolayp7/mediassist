@@ -24,7 +24,10 @@ docs/*
 .env
 
 # writable
-writable/*
+writable/cache
+writable/debugbar
+writable/session
+writable/uploads
 
 
 # Build
