@@ -125,20 +125,16 @@ class AppointmentModel extends Model
         string $idempotencyKey,
         ?int $createdByUserId = null
     ): ?array {
-        $builder = $this->where(
-            'idempotency_key',
-            $idempotencyKey
-        );
+        $builder = $this->where('idempotency_key', $idempotencyKey);
 
         if ($createdByUserId !== null) {
-            $builder->where(
-                'created_by_user_id',
-                $createdByUserId
-            );
+            $builder->where('created_by_user_id', $createdByUserId);
         }
 
         return $builder->first();
     }
+
+    
 
     /**
      * Get appointment by ID with patient and doctor details.

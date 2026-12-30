@@ -11,6 +11,7 @@ use DomainException;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
+use App\Exceptions\IdempotencyConflictException;
 
 class AppointmentService
 {
@@ -50,234 +51,250 @@ class AppointmentService
         $this->authorizationService =
             $authorizationService ?? new AuthorizationService();
 
-        $this->auditLogService =
-            $auditLogService ?? new AuditLogService();
+        $this->auditLogService =$auditLogService ?? new AuditLogService(
+            null,
+            $this->db
+        );
     }
 
     /**
      * Create an appointment for the authenticated patient.
      */
     public function createAppointment(
-        int $actorUserId,
-        array $data,
-        array $context = []
-    ): array {
-        if ($actorUserId <= 0) {
-            throw new InvalidArgumentException(
-                'A valid authenticated user ID is required.'
-            );
-        }
-
-        if (!$this->authorizationService->hasRole(
-            $actorUserId,
-            'patient'
-        )) {
-            throw new DomainException(
-                'Only patients can book appointments.'
-            );
-        }
-
-        $allowedFields = [
-            'doctor_profile_id',
-            'scheduled_start_at',
-            'scheduled_end_at',
-            'timezone',
-            'consultation_mode',
-            'reason_for_visit',
-            'idempotency_key',
-        ];
-
-        $this->assertAllowedFields($data, $allowedFields);
-
-        $patient = $this->patientProfileModel
-            ->findByUserId($actorUserId);
-
-        if ($patient === null) {
-            throw new RuntimeException(
-                'Patient profile not found.'
-            );
-        }
-
-        $patientUser = $this->userModel->find($actorUserId);
-
-        if (
-            $patientUser === null
-            || $patientUser['status'] !== 'active'
-        ) {
-            throw new DomainException(
-                'Patient account is not active.'
-            );
-        }
-
-        $doctorProfileId = $data['doctor_profile_id'] ?? null;
-
-        if (
-            !is_int($doctorProfileId)
-            || $doctorProfileId <= 0
-        ) {
-            throw new InvalidArgumentException(
-                'A valid doctor profile ID is required.'
-            );
-        }
-
-        $doctor = $this->doctorProfileModel->find(
-            $doctorProfileId
+    int $actorUserId,
+    array $data,
+    array $context = []
+): array {
+    if ($actorUserId <= 0) {
+        throw new InvalidArgumentException(
+            'A valid authenticated user ID is required.'
         );
+    }
 
-        if (
-            $doctor === null
-            || $doctor['verification_status'] !== 'verified'
-        ) {
-            throw new DomainException(
-                'The selected doctor is not available for appointments.'
-            );
-        }
-
-        $doctorUser = $this->userModel->find(
-            (int) $doctor['user_id']
+    if (!$this->authorizationService->hasRole(
+        $actorUserId,
+        'patient'
+    )) {
+        throw new DomainException(
+            'Only patients can book appointments.'
         );
+    }
 
-        if (
-            $doctorUser === null
-            || $doctorUser['status'] !== 'active'
-        ) {
-            throw new DomainException(
-                'The selected doctor account is not active.'
-            );
-        }
+    $allowedFields = [
+        'doctor_profile_id',
+        'scheduled_start_at',
+        'scheduled_end_at',
+        'timezone',
+        'consultation_mode',
+        'reason_for_visit',
+        'idempotency_key',
+    ];
 
-        $startAt = $this->normalizeUtcDateTime(
-            $data['scheduled_start_at'] ?? null
+    $this->assertAllowedFields($data, $allowedFields);
+
+    $patient = $this->patientProfileModel
+        ->findByUserId($actorUserId);
+
+    if ($patient === null) {
+        throw new RuntimeException(
+            'Patient profile not found.'
         );
+    }
 
-        $endAt = $this->normalizeUtcDateTime(
-            $data['scheduled_end_at'] ?? null
+    $patientUser = $this->userModel->find($actorUserId);
+
+    if (
+        $patientUser === null
+        || $patientUser['status'] !== 'active'
+    ) {
+        throw new DomainException(
+            'Patient account is not active.'
         );
+    }
 
-        if ($endAt <= $startAt) {
+    $doctorProfileId = $data['doctor_profile_id'] ?? null;
+
+    if (
+        !is_int($doctorProfileId)
+        || $doctorProfileId <= 0
+    ) {
+        throw new InvalidArgumentException(
+            'A valid doctor profile ID is required.'
+        );
+    }
+
+    $doctor = $this->doctorProfileModel->find(
+        $doctorProfileId
+    );
+
+    if (
+        $doctor === null
+        || $doctor['verification_status'] !== 'verified'
+    ) {
+        throw new DomainException(
+            'The selected doctor is not available for appointments.'
+        );
+    }
+
+    $doctorUser = $this->userModel->find(
+        (int) $doctor['user_id']
+    );
+
+    if (
+        $doctorUser === null
+        || $doctorUser['status'] !== 'active'
+    ) {
+        throw new DomainException(
+            'The selected doctor account is not active.'
+        );
+    }
+
+    $startAt = $this->normalizeUtcDateTime(
+        $data['scheduled_start_at'] ?? null
+    );
+
+    $endAt = $this->normalizeUtcDateTime(
+        $data['scheduled_end_at'] ?? null
+    );
+
+    if ($endAt <= $startAt) {
+        throw new InvalidArgumentException(
+            'Appointment end time must be after start time.'
+        );
+    }
+
+    if (
+        $startAt <= new DateTimeImmutable(
+            'now',
+            new DateTimeZone('UTC')
+        )
+    ) {
+        throw new InvalidArgumentException(
+            'Appointment must be scheduled in the future.'
+        );
+    }
+
+    // Prevent unreasonable appointment durations.
+    $duration = $endAt->getTimestamp() - $startAt->getTimestamp();
+
+    if ($duration < 5 * 60 || $duration > 4 * 60 * 60) {
+        throw new InvalidArgumentException(
+            'Appointment duration must be between 5 minutes and 4 hours.'
+        );
+    }
+
+    $timezone = $data['timezone'] ?? 'UTC';
+
+    if (!is_string($timezone)) {
+        throw new InvalidArgumentException(
+            'Timezone must be a valid string.'
+        );
+    }
+
+    try {
+        new DateTimeZone($timezone);
+    } catch (Throwable) {
+        throw new InvalidArgumentException(
+            'Invalid appointment timezone.'
+        );
+    }
+
+    $mode = $data['consultation_mode'] ?? 'in_person';
+
+    if (
+        !is_string($mode)
+        || !in_array(
+            $mode,
+            [
+                AppointmentModel::MODE_IN_PERSON,
+                AppointmentModel::MODE_VIDEO,
+            ],
+            true
+        )
+    ) {
+        throw new InvalidArgumentException(
+            'Invalid consultation mode.'
+        );
+    }
+
+    $reason = $data['reason_for_visit'] ?? null;
+
+    if ($reason !== null) {
+        if (!is_string($reason)) {
             throw new InvalidArgumentException(
-                'Appointment end time must be after start time.'
+                'Reason for visit must be a string or null.'
             );
         }
 
-        if ($startAt <= new DateTimeImmutable('now', new DateTimeZone('UTC'))) {
+        $reason = trim($reason);
+
+        if (mb_strlen($reason) > 2000) {
             throw new InvalidArgumentException(
-                'Appointment must be scheduled in the future.'
+                'Reason for visit cannot exceed 2000 characters.'
             );
         }
 
-        // Prevent unreasonable appointment durations.
-        $duration = $endAt->getTimestamp() - $startAt->getTimestamp();
-
-        if ($duration < 5 * 60 || $duration > 4 * 60 * 60) {
-            throw new InvalidArgumentException(
-                'Appointment duration must be between 5 minutes and 4 hours.'
-            );
+        if ($reason === '') {
+            $reason = null;
         }
+    }
 
-        $timezone = $data['timezone'] ?? 'UTC';
+    $idempotencyKey = $data['idempotency_key'] ?? null;
 
-        if (!is_string($timezone)) {
-            throw new InvalidArgumentException(
-                'Timezone must be a valid string.'
-            );
-        }
-
-        try {
-            new DateTimeZone($timezone);
-        } catch (Throwable) {
-            throw new InvalidArgumentException(
-                'Invalid appointment timezone.'
-            );
-        }
-
-        $mode = $data['consultation_mode'] ?? 'in_person';
-
+    if ($idempotencyKey !== null) {
         if (
-            !is_string($mode)
-            || !in_array(
-                $mode,
-                [
-                    AppointmentModel::MODE_IN_PERSON,
-                    AppointmentModel::MODE_VIDEO,
-                ],
-                true
+            !is_string($idempotencyKey)
+            || !preg_match(
+                '/^[a-zA-Z0-9._:-]{16,100}$/',
+                $idempotencyKey
             )
         ) {
             throw new InvalidArgumentException(
-                'Invalid consultation mode.'
+                'Invalid idempotency key.'
             );
         }
+    }
 
-        $reason = $data['reason_for_visit'] ?? null;
+    // Prepare appointment data.
+    $appointmentData = [
+        'appointment_number' => $this->generateAppointmentNumber(),
 
-        if ($reason !== null) {
-            if (!is_string($reason)) {
-                throw new InvalidArgumentException(
-                    'Reason for visit must be a string or null.'
-                );
-            }
+        'patient_profile_id' => (int) $patient['id'],
+        'doctor_profile_id' => $doctorProfileId,
 
-            $reason = trim($reason);
+        'scheduled_start_at' => $startAt->format('Y-m-d H:i:s'),
+        'scheduled_end_at' => $endAt->format('Y-m-d H:i:s'),
 
-            if (mb_strlen($reason) > 2000) {
-                throw new InvalidArgumentException(
-                    'Reason for visit cannot exceed 2000 characters.'
-                );
-            }
+        'timezone' => $timezone,
 
-            if ($reason === '') {
-                $reason = null;
-            }
-        }
+        'status' => AppointmentModel::STATUS_PENDING,
 
-        $idempotencyKey = $data['idempotency_key'] ?? null;
+        'consultation_mode' => $mode,
 
-        if ($idempotencyKey !== null) {
-            if (
-                !is_string($idempotencyKey)
-                || !preg_match(
-                    '/^[a-zA-Z0-9._:-]{16,100}$/',
-                    $idempotencyKey
-                )
-            ) {
-                throw new InvalidArgumentException(
-                    'Invalid idempotency key.'
-                );
-            }
-        }
+        'reason_for_visit' => $reason,
 
-        // Snapshot the doctor's current consultation fee.
+        'created_by_user_id' => $actorUserId,
+        'idempotency_key' => $idempotencyKey,
+    ];
 
-        $appointmentData = [
-            'appointment_number' => $this->generateAppointmentNumber(),
+    /*
+     * Transaction retry configuration.
+     *
+     * 1213 = MySQL deadlock
+     * 1205 = MySQL lock wait timeout
+     */
+    $maxAttempts = 3;
 
-            'patient_profile_id' => (int) $patient['id'],
-            'doctor_profile_id' => $doctorProfileId,
-
-            'scheduled_start_at' => $startAt->format('Y-m-d H:i:s'),
-            'scheduled_end_at' => $endAt->format('Y-m-d H:i:s'),
-
-            'timezone' => $timezone,
-
-            'status' => AppointmentModel::STATUS_PENDING,
-
-            'consultation_mode' => $mode,
-
-            'reason_for_visit' => $reason,
-
-            'created_by_user_id' => $actorUserId,
-            'idempotency_key' => $idempotencyKey,
-        ];
-
-
+    for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
         $this->db->transBegin();
 
         try {
-
-            // Always acquire locks in this order:
-            // 1. Doctor profile
-            // 2. Patient profile
+            /*
+             * Always acquire locks in this order:
+             *
+             * 1. Doctor profile
+             * 2. Patient profile
+             */
 
             $lockedDoctor = $this->lockDoctorForBooking(
                 $doctorProfileId
@@ -288,9 +305,10 @@ class AppointmentService
                 $actorUserId
             );
 
-            // Check idempotency inside the transaction.
+            /*
+             * Idempotency check.
+             */
             if ($idempotencyKey !== null) {
-                // This avoids retrieving another user's appointment unnecessarily.With the composite unique index, the database also prevents duplicate keys for the same user.
                 $existing = $this->appointmentModel
                     ->findByIdempotencyKey(
                         $idempotencyKey,
@@ -298,28 +316,41 @@ class AppointmentService
                     );
 
                 if ($existing !== null) {
+                    if (!$this->isSameBookingRequest(
+                        $existing,
+                        $appointmentData
+                    )) {
+                        throw new IdempotencyConflictException(
+                            'This idempotency key has already been used with different booking details.'
+                        );
+                    }
+
                     $this->commitOrFail();
 
-                    return $this->formatAppointmentResponse($existing);
+                    return $this->formatAppointmentResponse(
+                        $existing
+                    );
                 }
             }
 
-
-            // Recheck both schedules while holding the locks.
-            // Lock doctor first.
+            /*
+             * Recheck availability while holding locks.
+             */
             $this->assertDoctorHasNoOverlap(
                 $doctorProfileId,
                 $appointmentData['scheduled_start_at'],
                 $appointmentData['scheduled_end_at']
             );
 
-            // Lock patient second.
             $this->assertPatientHasNoOverlap(
                 (int) $lockedPatient['id'],
                 $appointmentData['scheduled_start_at'],
                 $appointmentData['scheduled_end_at']
             );
 
+            /*
+             * Snapshot doctor's current consultation fee.
+             */
             $appointmentData['consultation_fee'] = number_format(
                 (float) $lockedDoctor['consultation_fee'],
                 2,
@@ -327,6 +358,9 @@ class AppointmentService
                 ''
             );
 
+            /*
+             * Create appointment.
+             */
             $appointmentId = $this->appointmentModel->insert(
                 $appointmentData
             );
@@ -339,6 +373,9 @@ class AppointmentService
 
             $appointmentId = (int) $appointmentId;
 
+            /*
+             * Record audit log inside the same transaction.
+             */
             $this->recordAudit(
                 $actorUserId,
                 'appointment.created',
@@ -347,37 +384,86 @@ class AppointmentService
                 [
                     'appointment_number' =>
                         $appointmentData['appointment_number'],
+
                     'patient_profile_id' =>
                         $appointmentData['patient_profile_id'],
+
                     'doctor_profile_id' =>
                         $appointmentData['doctor_profile_id'],
+
                     'scheduled_start_at' =>
                         $appointmentData['scheduled_start_at'],
+
                     'scheduled_end_at' =>
                         $appointmentData['scheduled_end_at'],
+
                     'status' =>
                         AppointmentModel::STATUS_PENDING,
                 ],
                 $context
             );
 
-            $this->commitOrFail();
-
+            /*
+             * Fetch appointment before committing.
+             */
             $appointment = $this->appointmentModel->find(
                 $appointmentId
             );
 
-            return $this->formatAppointmentResponse($appointment);
+            if ($appointment === null) {
+                throw new RuntimeException(
+                    'Appointment was created but could not be retrieved.'
+                );
+            }
+
+            /*
+             * Commit transaction.
+             */
+            $this->commitOrFail();
+
+            return $this->formatAppointmentResponse(
+                $appointment
+            );
 
         } catch (Throwable $e) {
-            // Retrieving the existing appointment after rollback, because the transaction that encountered the duplicate must first release its locks and end. The subsequent lookup can then retrieve the committed appointment.
+            /*
+             * Capture database error before rollback.
+             */
+            $dbError = $this->db->error();
+
+            $databaseErrorCode = (int) (
+                $dbError['code'] ?? $e->getCode()
+            );
+
+            /*
+             * Roll back the failed transaction.
+             */
             $this->db->transRollback();
 
-            // Recover only when this was an idempotent request
-            // and the database reported a duplicate-key violation.
+            /*
+             * Retry deadlocks and lock wait timeouts only.
+             */
+            $isRetryable = in_array(
+                $databaseErrorCode,
+                [1213, 1205],
+                true
+            );
+
+            if ($isRetryable && $attempt < $maxAttempts) {
+                $this->db->resetTransStatus();
+
+                // Bounded backoff: 100ms, then 200ms.
+                usleep(100000 * $attempt);
+
+                continue;
+            }
+
+            /*
+             * Recover concurrent idempotent requests.
+             */
             if (
                 $idempotencyKey !== null
-                && $this->isDuplicateKeyException($e)
+                && $databaseErrorCode === 1062
             ) {
                 $existing = $this->appointmentModel
                     ->findByIdempotencyKey(
@@ -386,7 +472,18 @@ class AppointmentService
                     );
 
                 if ($existing !== null) {
-                    return $this->formatAppointmentResponse($existing);
+                    if (!$this->isSameBookingRequest(
+                        $existing,
+                        $appointmentData
+                    )) {
+                        throw new IdempotencyConflictException(
+                            'This idempotency key has already been used with different booking details.'
+                        );
+                    }
+
+                    return $this->formatAppointmentResponse(
+                        $existing
+                    );
                 }
             }
 
@@ -394,9 +491,13 @@ class AppointmentService
         }
     }
 
+    throw new RuntimeException(
+        'Unable to create appointment after multiple attempts.'
+    );
+}
+
     /**
-     * Confirm, reject, cancel, complete or mark an appointment
-     * as no-show.
+     * Determine if an exception is a duplicate-key violation.
      */
     public function changeAppointmentStatus(
         int $appointmentId,
@@ -417,47 +518,7 @@ class AppointmentService
             );
         }
 
-        $appointment = $this->appointmentModel->find($appointmentId);
-
-        if (!$appointment) {
-            throw new \DomainException('Appointment not found.');
-        }
-
-        $accessContext = $this->assertCanChangeAppointmentStatus(
-            $appointment,
-            $actorUserId,
-            $newStatus
-        );
-
-        $currentStatus = $appointment['status'];
-
-        $this->assertStatusTransition(
-            $appointment,
-            $currentStatus,
-            $newStatus
-        );
-
-        $updates = [
-            'status' => $newStatus,
-        ];
-
-        $now = gmdate('Y-m-d H:i:s');
-
-        if ($newStatus === AppointmentModel::STATUS_CONFIRMED) {
-            $updates['confirmed_at'] = $now;
-        }
-
-        if ($newStatus === AppointmentModel::STATUS_CANCELLED) {
-            $updates['cancelled_at'] = $now;
-            $updates['cancelled_by_user_id'] = $actorUserId;
-            $updates['cancellation_reason'] = $reason;
-        }
-
-        if ($newStatus === AppointmentModel::STATUS_COMPLETED) {
-            $updates['completed_at'] = $now;
-        }
-
-        // Cancellation reason validation.
+        // Validate cancellation reason before starting the transaction.
         if ($reason !== null) {
             $reason = trim($reason);
 
@@ -484,6 +545,48 @@ class AppointmentService
         $this->db->transBegin();
 
         try {
+            // 1. Lock the appointment row.
+            $appointment = $this->lockAppointment($appointmentId);
+
+            // 2. Recheck authorization using the locked appointment.
+            $accessContext = $this->assertCanChangeAppointmentStatus(
+                $appointment,
+                $actorUserId,
+                $newStatus
+            );
+
+            // 3. Read the latest status after acquiring the lock.
+            $currentStatus = $appointment['status'];
+
+            // 4. Validate the status transition.
+            $this->assertStatusTransition(
+                $appointment,
+                $currentStatus,
+                $newStatus
+            );
+
+            // 5. Prepare updates.
+            $updates = [
+                'status' => $newStatus,
+            ];
+
+            $now = gmdate('Y-m-d H:i:s');
+
+            if ($newStatus === AppointmentModel::STATUS_CONFIRMED) {
+                $updates['confirmed_at'] = $now;
+            }
+
+            if ($newStatus === AppointmentModel::STATUS_CANCELLED) {
+                $updates['cancelled_at'] = $now;
+                $updates['cancelled_by_user_id'] = $actorUserId;
+                $updates['cancellation_reason'] = $reason;
+            }
+
+            if ($newStatus === AppointmentModel::STATUS_COMPLETED) {
+                $updates['completed_at'] = $now;
+            }
+
+            // 6. Update the appointment.
             if (!$this->appointmentModel->update(
                 $appointmentId,
                 $updates
@@ -493,6 +596,7 @@ class AppointmentService
                 );
             }
 
+            // 7. Record audit entry in the same transaction.
             $this->recordAudit(
                 $actorUserId,
                 'appointment.status_changed',
@@ -502,8 +606,7 @@ class AppointmentService
                 $context
             );
 
-            $this->commitOrFail();
-
+            // 8. Fetch updated details before committing.
             $updatedAppointmentDetails =
                 $this->appointmentModel->findWithDetails(
                     $appointmentId
@@ -514,6 +617,9 @@ class AppointmentService
                     'Updated appointment details could not be retrieved.'
                 );
             }
+
+            // 9. Commit all changes.
+            $this->commitOrFail();
 
             return $this->formatAuthorizedAppointmentResponse(
                 $updatedAppointmentDetails,
@@ -1105,6 +1211,7 @@ class AppointmentService
                 dp.id,
                 dp.user_id,
                 dp.verification_status,
+                dp.consultation_fee,
                 u.status AS user_status
             FROM doctor_profiles dp
             INNER JOIN users u ON u.id = dp.user_id
@@ -1128,6 +1235,39 @@ class AppointmentService
         }
 
         return $doctor;
+    }
+
+
+    /**
+     * Determine if two booking requests are identical.
+     *
+     * This method compares the relevant fields of an existing appointment
+     * and a new booking request to determine if they represent the same
+     * appointment. It is used for idempotency checks.
+     *
+     * @param array $existing The existing appointment data.
+     * @param array $requested The new booking request data.
+     * @return bool True if the requests are identical; false otherwise.
+     */
+    private function isSameBookingRequest(
+        array $existing,
+        array $requested
+    ): bool {
+        return
+            (int) $existing['patient_profile_id']
+                === (int) $requested['patient_profile_id']
+            && (int) $existing['doctor_profile_id']
+                === (int) $requested['doctor_profile_id']
+            && $existing['scheduled_start_at']
+                === $requested['scheduled_start_at']
+            && $existing['scheduled_end_at']
+                === $requested['scheduled_end_at']
+            && $existing['timezone']
+                === $requested['timezone']
+            && $existing['consultation_mode']
+                === $requested['consultation_mode']
+            && ($existing['reason_for_visit'] ?? null)
+                === ($requested['reason_for_visit'] ?? null);
     }
 
 
@@ -1297,5 +1437,33 @@ class AppointmentService
         return (int) $exception->getCode() === 1062
             || str_contains($message, 'duplicate entry')
             || str_contains($message, '1062');
+    }
+
+
+    /**
+     * Lock an appointment for update to prevent concurrent modifications.
+     *
+     * This method should be called within a transaction to ensure that the appointment
+     * is locked until the transaction is committed or rolled back.
+     *
+     * @param int $appointmentId The ID of the appointment to lock.
+     * @return array The locked appointment data.
+     * @throws DomainException If the appointment is not found.
+     */
+    private function lockAppointment(int $appointmentId): array
+    {
+        $appointment = $this->db->query(
+            'SELECT *
+            FROM appointments
+            WHERE id = ?
+            FOR UPDATE',
+            [$appointmentId]
+        )->getRowArray();
+
+        if ($appointment === null) {
+            throw new \DomainException('Appointment not found.');
+        }
+
+        return $appointment;
     }
 }

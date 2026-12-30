@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AuditLogModel;
+use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use DateTimeImmutable;
 use InvalidArgumentException;
@@ -11,14 +12,16 @@ use RuntimeException;
 class AuditLogService
 {
     private AuditLogModel $auditLogModel;
-    private $db;
+    private BaseConnection $db;
 
     public function __construct(
         ?AuditLogModel $auditLogModel = null,
-        $db = null
+        ?BaseConnection $db = null
     ) {
-        $this->auditLogModel = $auditLogModel ?? new AuditLogModel();
         $this->db = $db ?? Database::connect();
+
+        $this->auditLogModel =
+            $auditLogModel ?? new AuditLogModel($this->db);
     }
 
     /**

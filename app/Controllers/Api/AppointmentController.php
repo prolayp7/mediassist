@@ -5,6 +5,7 @@ namespace App\Controllers\Api;
 use App\Controllers\BaseController;
 use App\Services\AppointmentService;
 use CodeIgniter\HTTP\ResponseInterface;
+use App\Exceptions\IdempotencyConflictException;
 use DomainException;
 use InvalidArgumentException;
 use RuntimeException;
@@ -52,6 +53,13 @@ class AppointmentController extends BaseController
         } catch (InvalidArgumentException $e) {
             return $this->errorResponse($e->getMessage(), 422);
 
+        } catch (IdempotencyConflictException $e) {
+            return $this->response
+                ->setStatusCode(409)
+                ->setJSON([
+                    'status'  => 'error',
+                    'message' => $e->getMessage(),
+                ]);
         } catch (DomainException $e) {
             return $this->handleDomainException($e);
 
