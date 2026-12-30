@@ -3,3 +3,5 @@ ERROR - 2026-12-30 18:54:41 --> Unexpected doctor availability API error: Call t
 ERROR - 2026-12-30 18:54:52 --> Unexpected doctor availability API error: Call to undefined method CodeIgniter\Database\Database::connect()
 ERROR - 2026-12-30 19:02:03 --> Unexpected doctor availability API error: App\Models\DoctorWeeklyAvailabilityModel::findApplicableByDoctorAndDate(): Argument #2 ($dayOfWeek) must be of type int, string given, called in /home/prolay/Projects/mediassist/app/Services/AvailabilitySlotService.php on line 874
 ERROR - 2026-12-30 19:02:15 --> Unexpected doctor availability API error: App\Models\DoctorWeeklyAvailabilityModel::findApplicableByDoctorAndDate(): Argument #2 ($dayOfWeek) must be of type int, string given, called in /home/prolay/Projects/mediassist/app/Services/AvailabilitySlotService.php on line 874
+ERROR - 2026-12-30 19:04:28 --> Unexpected doctor availability API error: Undefined variable $bufferSeconds
+ERROR - 2026-12-30 19:04:33 --> Unexpected doctor availability API error: Undefined variable $bufferSeconds

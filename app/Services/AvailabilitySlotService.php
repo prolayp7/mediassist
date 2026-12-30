@@ -911,6 +911,7 @@ class AvailabilitySlotService
             ->setTimezone($utcTimezone);
 
         $durationSeconds = $appointmentDuration * 60;
+        $bufferSeconds = $bufferMinutes * 60;
         $stepSeconds = $durationSeconds + $bufferSeconds;
 
         // 8. Generate candidate slots.
