@@ -4,8 +4,7 @@ namespace App\Filters;
 
 use App\Services\AuthorizationService;
 use CodeIgniter\Filters\FilterInterface;
-use CodeIgniter\HTTP\RequestInterface;
-use CodeIgniter\HTTP\ResponseInterface;
+use CodeIgniter\HTTP\{RequestInterface,ResponseInterface};
 
 class AuthorizationFilter implements FilterInterface
 {

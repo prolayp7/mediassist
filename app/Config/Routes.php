@@ -26,6 +26,10 @@ $routes->get('admin/patients', 'Admin\Patients::index', [
     'filter' => 'web-auth',
 ]);
 
+$routes->get('admin/doctors', 'Admin\Doctors::index', [
+    'filter' => 'web-auth',
+]);
+
 // Consultation pages
 $routes->get('consultations/(:num)', 'Home::consultation/$1', [
     'filter' => 'web-auth',
@@ -142,6 +146,22 @@ $routes->group('api/v1', [
             ],
         ]);
 
+        $routes->delete('(:num)', 'PatientController::softDelete/$1', [
+            'filter' => [
+                'auth',
+                'permission:patients.manage',
+                'csrf-protection',
+            ],
+        ]);
+
+        $routes->patch('(:num)/restore', 'PatientController::restore/$1', [
+            'filter' => [
+                'auth',
+                'permission:patients.manage',
+                'csrf-protection',
+            ],
+        ]);
+
         // Create patient
         $routes->post('', 'PatientController::create', [
             'filter' => [
@@ -227,6 +247,43 @@ $routes->group('api/v1', [
     // --------------------------------------------------------
 
     $routes->group('doctors', static function ($routes) {
+
+        $routes->get('', 'DoctorController::index', [
+            'filter' => [
+                'auth',
+                'permission:doctors.view',
+            ],
+        ]);
+
+        $routes->get('export/excel', 'DoctorController::exportExcel', [
+            'filter' => [
+                'auth',
+                'permission:doctors.view',
+            ],
+        ]);
+
+        $routes->get('export/pdf', 'DoctorController::exportPdf', [
+            'filter' => [
+                'auth',
+                'permission:doctors.view',
+            ],
+        ]);
+
+        $routes->delete('(:num)', 'DoctorController::softDelete/$1', [
+            'filter' => [
+                'auth',
+                'permission:doctors.manage',
+                'csrf-protection',
+            ],
+        ]);
+
+        $routes->patch('(:num)/restore', 'DoctorController::restore/$1', [
+            'filter' => [
+                'auth',
+                'permission:doctors.manage',
+                'csrf-protection',
+            ],
+        ]);
 
         // Create doctor
         $routes->post('', 'DoctorController::create', [

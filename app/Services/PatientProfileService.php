@@ -306,6 +306,114 @@ class PatientProfileService
     }
 
     /**
+     * Soft-delete a patient account and invalidate its existing access tokens.
+     */
+    public function softDeletePatient(
+        int $userId,
+        int $actorUserId,
+        array $context = []
+    ): array {
+        $patient = $this->getManageablePatientAccount($userId, $actorUserId);
+
+        if ($patient['deleted_at'] !== null) {
+            throw new InvalidArgumentException('Patient is already deleted.');
+        }
+
+        $deletedAt = date('Y-m-d H:i:s');
+        $this->db->transBegin();
+
+        try {
+            $updated = $this->db->table('users')
+                ->where('id', $userId)
+                ->where('deleted_at', null)
+                ->set('deleted_at', $deletedAt)
+                ->set('updated_at', $deletedAt)
+                ->set('token_version', 'COALESCE(token_version, 0) + 1', false)
+                ->update();
+
+            if ($updated === false || $this->db->affectedRows() !== 1) {
+                throw new RuntimeException('Unable to soft-delete patient.');
+            }
+
+            $this->auditLogService->record(
+                actorUserId: $actorUserId,
+                action: 'patient.soft_deleted',
+                entityType: 'patient',
+                entityId: $userId,
+                oldValues: ['deleted_at' => null],
+                newValues: ['deleted_at' => $deletedAt],
+                ipAddress: $context['ip_address'] ?? null,
+                userAgent: $context['user_agent'] ?? null
+            );
+
+            $this->commitOrFail();
+
+            return [
+                'user_id' => $userId,
+                'deleted_at' => $deletedAt,
+            ];
+        } catch (Throwable $e) {
+            $this->db->transRollback();
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Restore a soft-deleted patient account without changing its status.
+     */
+    public function restorePatient(
+        int $userId,
+        int $actorUserId,
+        array $context = []
+    ): array {
+        $patient = $this->getManageablePatientAccount($userId, $actorUserId);
+
+        if ($patient['deleted_at'] === null) {
+            throw new InvalidArgumentException('Patient is not deleted.');
+        }
+
+        $restoredAt = date('Y-m-d H:i:s');
+        $this->db->transBegin();
+
+        try {
+            $updated = $this->db->table('users')
+                ->where('id', $userId)
+                ->where('deleted_at IS NOT NULL', null, false)
+                ->set('deleted_at', null)
+                ->set('updated_at', $restoredAt)
+                ->set('token_version', 'COALESCE(token_version, 0) + 1', false)
+                ->update();
+
+            if ($updated === false || $this->db->affectedRows() !== 1) {
+                throw new RuntimeException('Unable to restore patient.');
+            }
+
+            $this->auditLogService->record(
+                actorUserId: $actorUserId,
+                action: 'patient.restored',
+                entityType: 'patient',
+                entityId: $userId,
+                oldValues: ['deleted_at' => $patient['deleted_at']],
+                newValues: ['deleted_at' => null],
+                ipAddress: $context['ip_address'] ?? null,
+                userAgent: $context['user_agent'] ?? null
+            );
+
+            $this->commitOrFail();
+
+            return [
+                'user_id' => $userId,
+                'deleted_at' => null,
+            ];
+        } catch (Throwable $e) {
+            $this->db->transRollback();
+
+            throw $e;
+        }
+    }
+
+    /**
      * Validate and normalize patient profile data.
      */
     private function validateProfileData(
@@ -478,6 +586,57 @@ class PatientProfileService
                 'Unable to commit database transaction.'
             );
         }
+    }
+
+    private function getManageablePatientAccount(
+        int $userId,
+        int $actorUserId
+    ): array {
+        if ($userId <= 0 || $actorUserId <= 0) {
+            throw new InvalidArgumentException('A valid user ID is required.');
+        }
+
+        if ($actorUserId === $userId) {
+            throw new \DomainException('You cannot delete or restore your own account here.');
+        }
+
+        if (! $this->authorizationService->hasPermission($actorUserId, 'patients.manage')) {
+            throw new \DomainException('You do not have permission to manage patients.');
+        }
+
+        $patient = $this->db->table('patient_profiles')
+            ->select([
+                'users.id',
+                'users.deleted_at',
+            ])
+            ->join('users', 'users.id = patient_profiles.user_id', 'inner')
+            ->where('users.id', $userId)
+            ->get()
+            ->getRowArray();
+
+        if ($patient === null) {
+            throw new RuntimeException('Patient profile not found.');
+        }
+
+        $roleSlugs = $this->db->table('user_roles')
+            ->select('roles.slug')
+            ->join('roles', 'roles.id = user_roles.role_id', 'inner')
+            ->where('user_roles.user_id', $userId)
+            ->get()
+            ->getResultArray();
+        $roles = array_column($roleSlugs, 'slug');
+
+        if (! in_array('patient', $roles, true)) {
+            throw new RuntimeException('Patient profile not found.');
+        }
+
+        if (array_diff($roles, ['patient']) !== []) {
+            throw new \DomainException(
+                'Accounts with other roles cannot be managed from the patient list.'
+            );
+        }
+
+        return $patient;
     }
 
 

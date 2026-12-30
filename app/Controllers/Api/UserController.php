@@ -3,8 +3,7 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
-use App\Services\AuthorizationService;
-use App\Services\UserManagementService;
+use App\Services\{AuthorizationService,UserManagementService};
 use InvalidArgumentException;
 use Throwable;
 use App\Exceptions\ResourceNotFoundException;

@@ -2,8 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\PasswordResetTokenModel;
-use App\Models\UserModel;
+use App\Models\{PasswordResetTokenModel,UserModel};
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use InvalidArgumentException;

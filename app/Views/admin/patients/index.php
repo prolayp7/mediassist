@@ -12,12 +12,18 @@
             </p>
         </div>
         <div class="d-flex gap-2">
+            <?php if ($canManagePatients): ?>
+                <button type="button" id="toggleDeletedPatients"
+                        class="btn btn-outline-secondary">
+                    View deleted patients
+                </button>
+            <?php endif; ?>
             <button type="button" id="exportPatientsExcel"
-                    class="btn btn-outline-success">
+                    class="btn btn-outline-success" disabled>
                 Export Excel
             </button>
             <button type="button" id="exportPatientsPdf"
-                    class="btn btn-outline-danger">
+                    class="btn btn-outline-danger" disabled>
                 Export PDF
             </button>
         </div>
@@ -127,13 +133,17 @@
                             <th>Gender</th>
                             <th>Status</th>
                             <th>Registered</th>
+                            <?php if ($canManagePatients): ?>
+                                <th>Actions</th>
+                            <?php endif; ?>
                         </tr>
                     </thead>
 
                     <tbody id="patientsTableBody">
 
                         <tr>
-                            <td colspan="6" class="text-center py-4 text-muted">
+                            <td colspan="<?= $canManagePatients ? 7 : 6 ?>"
+                                class="text-center py-4 text-muted">
                                 Loading patients...
                             </td>
                         </tr>
@@ -172,6 +182,7 @@
 
 <script>
     window.MEDIASSIST_BASE_URL = <?= json_encode(rtrim(base_url(), '/')) ?>;
+    window.MEDIASSIST_CAN_MANAGE_PATIENTS = <?= json_encode($canManagePatients) ?>;
 </script>
 
 <script src="<?= base_url('assets/js/pages/admin/patients.js') ?>"></script>

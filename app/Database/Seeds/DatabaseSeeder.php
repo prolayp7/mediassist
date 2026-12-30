@@ -15,5 +15,9 @@ class DatabaseSeeder extends Seeder
         $this->call('RolePermissionSeeder');
 
         $this->call('UserSeeder');
+
+        $this->call('DoctorSeeder');
+
+        $this->call('PatientSeeder');
     }
 }

@@ -2,8 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\PermissionModel;
-use App\Models\RoleModel;
+use App\Models\{PermissionModel,RoleModel};
 use InvalidArgumentException;
 
 class AuthorizationService

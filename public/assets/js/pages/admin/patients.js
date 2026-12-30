@@ -12,7 +12,12 @@
         requestId: 0
     };
 
+    const canManagePatients =
+        window.MEDIASSIST_CAN_MANAGE_PATIENTS === true;
+    const patientTableColumnCount = canManagePatients ? 7 : 6;
+
     let searchTimer = null;
+    let lastNonDeletedStatus = 'active';
 
     /**
      * Escape HTML before inserting API data into the page.
@@ -36,6 +41,11 @@
         $('#patientsAlert')
             .addClass('d-none')
             .text('');
+    }
+
+    function setPatientExportAvailability(hasRows) {
+        $('#exportPatientsExcel, #exportPatientsPdf')
+            .prop('disabled', !hasRows);
     }
 
     /**
@@ -169,7 +179,42 @@
                 <td>${renderStatus(patient)}</td>
 
                 <td>${formatDate(patient.created_at)}</td>
+
+                ${canManagePatients
+                    ? `<td>${renderPatientActions(patient)}</td>`
+                    : ''}
             </tr>
+        `;
+    }
+
+    function renderPatientActions(patient) {
+        const isDeleted = Boolean(patient.deleted_at);
+        const roles = String(patient.roles || '')
+            .split(',')
+            .map(role => role.trim().toLowerCase())
+            .filter(Boolean);
+        const hasOtherRoles = roles.some(role => role !== 'patient');
+        const action = isDeleted ? 'restore' : 'delete';
+        const label = isDeleted ? 'Restore' : 'Delete';
+        const buttonClass = isDeleted
+            ? 'btn-outline-success'
+            : 'btn-outline-danger';
+        const title = hasOtherRoles
+            ? 'Accounts with other roles cannot be managed from this list.'
+            : label;
+
+        return `
+            <button
+                type="button"
+                class="btn btn-sm ${buttonClass}"
+                data-patient-action="${action}"
+                data-user-id="${escapeHtml(patient.user_id)}"
+                data-patient-name="${escapeHtml(patient.name || 'this patient')}"
+                title="${escapeHtml(title)}"
+                ${hasOtherRoles ? 'disabled' : ''}
+            >
+                ${label}
+            </button>
         `;
     }
 
@@ -179,7 +224,7 @@
     function renderLoading() {
         $('#patientsTableBody').html(`
             <tr>
-                <td colspan="6" class="text-center py-4 text-muted">
+                <td colspan="${patientTableColumnCount}" class="text-center py-4 text-muted">
                     Loading patients...
                 </td>
             </tr>
@@ -190,10 +235,14 @@
      * Render empty state.
      */
     function renderEmpty() {
+        const emptyMessage = state.status === 'deleted'
+            ? 'No deleted patients found.'
+            : 'No patients found.';
+
         $('#patientsTableBody').html(`
             <tr>
-                <td colspan="6" class="text-center py-4 text-muted">
-                    No patients found.
+                <td colspan="${patientTableColumnCount}" class="text-center py-4 text-muted">
+                    ${emptyMessage}
                 </td>
             </tr>
         `);
@@ -270,6 +319,7 @@
         const requestId = ++state.requestId;
 
         hidePatientsAlert();
+        setPatientExportAvailability(false);
         renderLoading();
 
         const params = new URLSearchParams({
@@ -298,6 +348,7 @@
             const meta = result.meta || {};
             const total = Number(meta.recordsFiltered || 0);
             const totalRecords = Number(meta.recordsTotal || 0);
+            setPatientExportAvailability(total > 0);
 
             if (patients.length === 0) {
                 renderEmpty();
@@ -324,7 +375,7 @@
 
             $('#patientsTableBody').html(`
                 <tr>
-                    <td colspan="6" class="text-center py-4 text-danger">
+                    <td colspan="${patientTableColumnCount}" class="text-center py-4 text-danger">
                         Unable to load patients.
                     </td>
                 </tr>
@@ -362,10 +413,76 @@
         );
     }
 
+    function updateDeletedPatientsToggle() {
+        $('#toggleDeletedPatients').text(
+            state.status === 'deleted'
+                ? 'View active patients'
+                : 'View deleted patients'
+        );
+    }
+
     /**
      * Initialize event handlers.
      */
     function initializePatientsPage() {
+
+        if (canManagePatients) {
+            updateDeletedPatientsToggle();
+
+            $('#toggleDeletedPatients').on('click', function () {
+                if (state.status === 'deleted') {
+                    state.status = lastNonDeletedStatus;
+                } else {
+                    lastNonDeletedStatus = state.status;
+                    state.status = 'deleted';
+                }
+                $('#patientStatusFilter').val(state.status);
+                state.page = 1;
+                updateDeletedPatientsToggle();
+                loadPatients();
+            });
+        }
+
+        if (canManagePatients) {
+            $('#patientsTableBody').on(
+                'click',
+                '[data-patient-action]',
+                async function () {
+                    const $button = $(this);
+                    const action = $button.attr('data-patient-action');
+                    const userId = $button.attr('data-user-id');
+                    const patientName = $button.attr('data-patient-name');
+
+                    if (
+                        action === 'delete' &&
+                        !window.confirm(
+                            `Soft-delete ${patientName}? You can restore this patient later.`
+                        )
+                    ) {
+                        return;
+                    }
+
+                    const isRestore = action === 'restore';
+                    const endpoint = `/patients/${encodeURIComponent(userId)}${isRestore ? '/restore' : ''}`;
+
+                    $button.prop('disabled', true);
+
+                    try {
+                        await MediAssistAPI.request(endpoint, {
+                            method: isRestore ? 'PATCH' : 'DELETE'
+                        });
+
+                        state.page = 1;
+                        await loadPatients();
+                    } catch (error) {
+                        $button.prop('disabled', false);
+                        showPatientsAlert(
+                            error.message || `Unable to ${isRestore ? 'restore' : 'delete'} patient.`
+                        );
+                    }
+                }
+            );
+        }
 
         $('#exportPatientsExcel').on('click', function () {
             exportPatients('excel');
@@ -378,6 +495,7 @@
         // Search with debounce.
         $('#patientSearch').on('input', function () {
             clearTimeout(searchTimer);
+            setPatientExportAvailability(false);
 
             const searchValue = $(this).val().trim();
 
@@ -392,7 +510,11 @@
         // Status filter.
         $('#patientStatusFilter').on('change', function () {
             state.status = $(this).val();
+            if (state.status !== 'deleted') {
+                lastNonDeletedStatus = state.status;
+            }
             state.page = 1;
+            updateDeletedPatientsToggle();
 
             loadPatients();
         });

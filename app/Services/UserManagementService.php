@@ -2,10 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\PermissionModel;
-use App\Models\RoleModel;
-use App\Models\UserModel;
-use App\Models\UserRoleModel;
+use App\Models\{PermissionModel,RoleModel,UserModel,UserRoleModel};
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use InvalidArgumentException;

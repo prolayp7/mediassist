@@ -2,16 +2,9 @@
 
 namespace App\Services;
 
-use App\Models\UserModel;
-use App\Models\RoleModel;
-use App\Models\UserRoleModel;
-use App\Models\DoctorProfileModel;
-use App\Models\SpecializationModel;
-use App\Models\DoctorSpecializationModel;
-
+use App\Models\{UserModel,RoleModel,UserRoleModel,DoctorProfileModel,SpecializationModel,DoctorSpecializationModel};
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
-
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
@@ -556,6 +549,121 @@ class DoctorProfileService
         }
     }
 
+    public function softDeleteDoctor(
+        int $userId,
+        ?int $actorUserId = null,
+        array $context = []
+    ): array {
+        if ($actorUserId === null || $actorUserId === $userId) {
+            throw new \DomainException(
+                'You cannot delete your own doctor account.'
+            );
+        }
+
+        $account = $this->getManageableDoctorAccount($userId);
+
+        if ($account['deleted_at'] !== null) {
+            return $account;
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $this->db->transBegin();
+
+        try {
+            $updated = $this->db->table('users')
+                ->where('id', $userId)
+                ->where('deleted_at', null)
+                ->set('deleted_at', $now)
+                ->set('updated_at', $now)
+                ->set('token_version', 'COALESCE(token_version, 0) + 1', false)
+                ->update();
+
+            if ($updated === false || $this->db->affectedRows() !== 1) {
+                throw new RuntimeException(
+                    'Unable to delete doctor account.'
+                );
+            }
+
+            $this->auditLogService->record(
+                $actorUserId,
+                'doctor.soft_deleted',
+                'doctor_profile',
+                (int) $account['doctor_profile_id'],
+                ['deleted_at' => null],
+                ['deleted_at' => $now],
+                [],
+                $context['ip_address'] ?? null,
+                $context['user_agent'] ?? null
+            );
+
+            $this->commitOrFail();
+            $account['deleted_at'] = $now;
+
+            return $account;
+        } catch (Throwable $e) {
+            $this->db->transRollback();
+            throw $e;
+        }
+    }
+
+    public function restoreDoctor(
+        int $userId,
+        ?int $actorUserId = null,
+        array $context = []
+    ): array {
+        if ($actorUserId === null || $actorUserId === $userId) {
+            throw new \DomainException(
+                'You cannot restore your own doctor account.'
+            );
+        }
+
+        $account = $this->getManageableDoctorAccount($userId);
+
+        if ($account['deleted_at'] === null) {
+            return $account;
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $previousDeletedAt = $account['deleted_at'];
+        $this->db->transBegin();
+
+        try {
+            $updated = $this->db->table('users')
+                ->where('id', $userId)
+                ->where('deleted_at IS NOT NULL', null, false)
+                ->set('deleted_at', null)
+                ->set('updated_at', $now)
+                ->set('token_version', 'COALESCE(token_version, 0) + 1', false)
+                ->update();
+
+            if ($updated === false || $this->db->affectedRows() !== 1) {
+                throw new RuntimeException(
+                    'Unable to restore doctor account.'
+                );
+            }
+
+            $this->auditLogService->record(
+                $actorUserId,
+                'doctor.restored',
+                'doctor_profile',
+                (int) $account['doctor_profile_id'],
+                ['deleted_at' => $previousDeletedAt],
+                ['deleted_at' => null],
+                [],
+                $context['ip_address'] ?? null,
+                $context['user_agent'] ?? null
+            );
+
+            $this->commitOrFail();
+            $account['deleted_at'] = null;
+
+            return $account;
+        } catch (Throwable $e) {
+            $this->db->transRollback();
+            throw $e;
+        }
+    }
+
     /**
      * Retrieve doctor profile with user and specialization details.
      */
@@ -579,6 +687,41 @@ class DoctorProfileService
             'specializations' => $this->doctorSpecializationModel
                 ->getDoctorSpecializations($doctorProfileId),
         ];
+    }
+
+    private function getManageableDoctorAccount(int $userId): array
+    {
+        $account = $this->db->table('users u')
+            ->select([
+                'u.id AS user_id',
+                'u.deleted_at',
+                'dp.id AS doctor_profile_id',
+            ])
+            ->join('doctor_profiles dp', 'dp.user_id = u.id', 'inner')
+            ->join('user_roles ur', 'ur.user_id = u.id', 'inner')
+            ->join('roles r', 'r.id = ur.role_id', 'inner')
+            ->where('u.id', $userId)
+            ->where('r.slug', 'doctor')
+            ->get()
+            ->getRowArray();
+
+        if ($account === null) {
+            throw new RuntimeException('Doctor account not found.');
+        }
+
+        $hasAdditionalRole = $this->db->table('user_roles ur')
+            ->join('roles r', 'r.id = ur.role_id', 'inner')
+            ->where('ur.user_id', $userId)
+            ->where('r.slug !=', 'doctor')
+            ->countAllResults() > 0;
+
+        if ($hasAdditionalRole) {
+            throw new \DomainException(
+                'Doctor accounts with additional roles cannot be changed here.'
+            );
+        }
+
+        return $account;
     }
 
     /**

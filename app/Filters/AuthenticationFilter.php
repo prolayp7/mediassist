@@ -2,12 +2,10 @@
 
 namespace App\Filters;
 
-use App\Models\AccessTokenRevocationModel;
-use App\Models\UserModel;
+use App\Models\{AccessTokenRevocationModel,UserModel};
 use App\Services\JwtService;
 use CodeIgniter\Filters\FilterInterface;
-use CodeIgniter\HTTP\RequestInterface;
-use CodeIgniter\HTTP\ResponseInterface;
+use CodeIgniter\HTTP\{RequestInterface,ResponseInterface};
 
 class AuthenticationFilter implements FilterInterface
 {

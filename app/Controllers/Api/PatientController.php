@@ -396,6 +396,16 @@ class PatientController extends BaseController
         }
     }
 
+    public function softDelete(int $userId): ResponseInterface
+    {
+        return $this->changePatientDeletionState($userId, false);
+    }
+
+    public function restore(int $userId): ResponseInterface
+    {
+        return $this->changePatientDeletionState($userId, true);
+    }
+
     /**
      * Serve a patient's profile picture from private application storage.
      */
@@ -924,6 +934,55 @@ class PatientController extends BaseController
             'created_at'    => 'users.created_at',
             'date_of_birth' => 'patient_profiles.date_of_birth',
         ];
+    }
+
+    private function changePatientDeletionState(
+        int $userId,
+        bool $restore
+    ): ResponseInterface {
+        $actorUserId = $this->getActorUserId();
+
+        if ($actorUserId === null) {
+            return $this->errorResponse('Authentication is required.', 401);
+        }
+
+        try {
+            $result = $restore
+                ? $this->patientProfileService->restorePatient(
+                    $userId,
+                    $actorUserId,
+                    $this->requestContext()
+                )
+                : $this->patientProfileService->softDeletePatient(
+                    $userId,
+                    $actorUserId,
+                    $this->requestContext()
+                );
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => $restore
+                    ? 'Patient restored successfully.'
+                    : 'Patient soft-deleted successfully.',
+                'data' => $result,
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        } catch (RuntimeException $e) {
+            return $this->handleRuntimeException($e);
+        } catch (DomainException $e) {
+            return $this->errorResponse($e->getMessage(), 403);
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[PatientController::changePatientDeletionState] ' . $e->getMessage()
+            );
+
+            return $this->errorResponse(
+                $restore ? 'Unable to restore patient.' : 'Unable to delete patient.',
+                500
+            );
+        }
     }
 
     private function buildPatientQuery($db)

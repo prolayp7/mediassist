@@ -5,8 +5,17 @@ namespace App\Controllers\Api;
 use App\Controllers\BaseController;
 use App\Services\DoctorProfileService;
 use CodeIgniter\HTTP\ResponseInterface;
+use DomainException;
 use InvalidArgumentException;
+use Mpdf\Mpdf;
+use Mpdf\Output\Destination;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Settings;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use RuntimeException;
+use Symfony\Component\Cache\Adapter\FilesystemAdapter;
+use Symfony\Component\Cache\Psr16Cache;
 use Throwable;
 
 class DoctorController extends BaseController
@@ -16,6 +25,269 @@ class DoctorController extends BaseController
     public function __construct()
     {
         $this->doctorProfileService = new DoctorProfileService();
+    }
+
+    public function index(): ResponseInterface
+    {
+        try {
+            $filters = $this->doctorDirectoryFilters();
+            $db = db_connect();
+            $page = max(1, (int) $this->request->getGet('page'));
+            $perPage = max(1, min(100, (int) ($this->request->getGet('perPage') ?? 10)));
+            $offset = ($page - 1) * $perPage;
+
+            $total = $db->table('doctor_profiles dp')
+                ->join('users u', 'u.id = dp.user_id', 'inner')
+                ->join('user_roles ur', 'ur.user_id = u.id', 'inner')
+                ->join('roles r', 'r.id = ur.role_id', 'inner')
+                ->where('r.slug', 'doctor')
+                ->select('COUNT(DISTINCT u.id) AS total', false)
+                ->get()
+                ->getRowArray();
+
+            $filteredBuilder = $db->table('doctor_profiles dp')
+                ->join('users u', 'u.id = dp.user_id', 'inner')
+                ->join('user_roles ur', 'ur.user_id = u.id', 'inner')
+                ->join('roles r', 'r.id = ur.role_id', 'inner')
+                ->where('r.slug', 'doctor');
+            $this->applyDoctorDirectoryFilters($filteredBuilder, $filters);
+            $filtered = $filteredBuilder
+                ->select('COUNT(DISTINCT u.id) AS filtered_total', false)
+                ->get()
+                ->getRowArray();
+
+            $doctorsBuilder = $this->buildDoctorDirectoryQuery($db);
+            $this->applyDoctorDirectoryFilters($doctorsBuilder, $filters);
+            $doctors = $doctorsBuilder
+                ->orderBy($filters['sortColumn'], $filters['order'])
+                ->orderBy('u.id', 'DESC')
+                ->limit($perPage, $offset)
+                ->get()
+                ->getResultArray();
+
+            $recordsFiltered = (int) ($filtered['filtered_total'] ?? 0);
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Doctors retrieved successfully.',
+                'data'    => $doctors,
+                'meta'    => [
+                    'pagination' => [
+                        'current_page' => $page,
+                        'per_page'     => $perPage,
+                        'total'        => $recordsFiltered,
+                        'total_pages'  => (int) ceil($recordsFiltered / $perPage),
+                    ],
+                    'recordsTotal'    => (int) ($total['total'] ?? 0),
+                    'recordsFiltered' => $recordsFiltered,
+                    'filters' => [
+                        'search'       => $filters['search'],
+                        'status'       => $filters['status'],
+                        'verification' => $filters['verification'],
+                        'sort'         => $filters['sort'],
+                        'order'        => $filters['order'],
+                    ],
+                ],
+            ]);
+        } catch (DomainException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            log_message('error', '[DoctorController::index] ' . $e->getMessage());
+
+            return $this->errorResponse('Unable to retrieve doctors.', 500);
+        }
+    }
+
+    public function exportExcel(): ResponseInterface
+    {
+        $temporaryFile = null;
+        $spreadsheet = null;
+        $cellCache = null;
+        $cleanupScheduled = false;
+
+        try {
+            $filters = $this->doctorDirectoryFilters();
+            $cacheDirectory = WRITEPATH . 'cache';
+
+            if (
+                ! is_dir($cacheDirectory)
+                && ! mkdir($cacheDirectory, 0750, true)
+                && ! is_dir($cacheDirectory)
+            ) {
+                throw new RuntimeException('Unable to prepare spreadsheet cache directory.');
+            }
+
+            $cachePool = new FilesystemAdapter(
+                'doctor_export_' . bin2hex(random_bytes(8)),
+                0,
+                $cacheDirectory
+            );
+            $cellCache = new Psr16Cache($cachePool);
+            Settings::setCache($cellCache);
+
+            $spreadsheet = new Spreadsheet();
+            $sheet = $spreadsheet->getActiveSheet();
+            $sheet->setTitle('Doctors');
+            $headers = [
+                'Doctor ID', 'Doctor', 'Email', 'Phone', 'Registration Number',
+                'Qualification', 'Specializations', 'Experience (years)',
+                'Consultation Fee', 'Verification', 'Account Status', 'Registered',
+            ];
+            $sheet->fromArray($headers, null, 'A1');
+            $sheet->getStyle('A1:L1')->getFont()->setBold(true);
+            $sheet->freezePane('A2');
+            $sheet->setAutoFilter('A1:L1');
+
+            $rowNumber = 2;
+            foreach ($this->doctorExportRows($filters) as $doctor) {
+                $values = [
+                    $doctor['user_id'] ?? '',
+                    $doctor['name'] ?? '',
+                    $doctor['email'] ?? '',
+                    $doctor['phone'] ?? '',
+                    $doctor['registration_number'] ?? '',
+                    $doctor['qualification'] ?? '',
+                    $doctor['specializations'] ?? '',
+                    $doctor['experience_years'] ?? '',
+                    $doctor['consultation_fee'] ?? '',
+                    $doctor['verification_status'] ?? '',
+                    $this->exportDoctorAccountStatus($doctor),
+                    $doctor['created_at'] ?? '',
+                ];
+
+                foreach ($values as $index => $value) {
+                    $sheet->setCellValueExplicit(
+                        chr(ord('A') + $index) . $rowNumber,
+                        (string) $value,
+                        DataType::TYPE_STRING
+                    );
+                }
+                $rowNumber++;
+            }
+
+            $temporaryFile = $this->temporaryDoctorExportFile();
+            $writer = new Xlsx($spreadsheet);
+            $writer->setPreCalculateFormulas(false);
+            $writer->save($temporaryFile);
+            $spreadsheet->disconnectWorksheets();
+            $spreadsheet = null;
+            Settings::setCache(null);
+
+            if (! $cellCache->clear()) {
+                log_message('warning', 'Unable to clear doctor spreadsheet cell cache.');
+            }
+            $cellCache = null;
+
+            $response = $this->downloadDoctorExport(
+                $temporaryFile,
+                'doctors_' . date('Y-m-d_H-i-s') . '.xlsx',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            );
+            $cleanupScheduled = true;
+
+            return $response;
+        } catch (DomainException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            log_message('error', '[DoctorController::exportExcel] ' . $e->getMessage());
+
+            return $this->errorResponse('Unable to export doctors to Excel.', 500);
+        } finally {
+            if ($spreadsheet instanceof Spreadsheet) {
+                $spreadsheet->disconnectWorksheets();
+            }
+            Settings::setCache(null);
+
+            if ($cellCache instanceof Psr16Cache && ! $cellCache->clear()) {
+                log_message('warning', 'Unable to clear doctor spreadsheet cell cache.');
+            }
+            if (! $cleanupScheduled && is_string($temporaryFile) && is_file($temporaryFile)) {
+                if (! unlink($temporaryFile)) {
+                    log_message('warning', 'Unable to remove temporary doctor export file.');
+                }
+            }
+        }
+    }
+
+    public function exportPdf(): ResponseInterface
+    {
+        $temporaryFile = null;
+        $cleanupScheduled = false;
+
+        try {
+            $filters = $this->doctorDirectoryFilters();
+            $tempDirectory = WRITEPATH . 'cache/mpdf';
+
+            if (
+                ! is_dir($tempDirectory)
+                && ! mkdir($tempDirectory, 0750, true)
+                && ! is_dir($tempDirectory)
+            ) {
+                throw new RuntimeException('Unable to prepare PDF temporary directory.');
+            }
+
+            $pdf = new Mpdf([
+                'format'  => 'A4-L',
+                'mode'    => 'utf-8',
+                'tempDir' => $tempDirectory,
+            ]);
+            $pdf->WriteHTML(
+                '<style>body{font-family:sans-serif;font-size:8pt}h1{font-size:16pt}'
+                . 'table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;'
+                . 'padding:4px}th{background:#e9ecef}</style><h1>Doctor Records</h1>'
+            );
+
+            $batch = [];
+            $hasDoctors = false;
+            foreach ($this->doctorExportRows($filters) as $doctor) {
+                $batch[] = $doctor;
+                if (count($batch) === 200) {
+                    $pdf->WriteHTML($this->doctorPdfTable($batch));
+                    $batch = [];
+                    $hasDoctors = true;
+                }
+            }
+            if ($batch !== []) {
+                $pdf->WriteHTML($this->doctorPdfTable($batch));
+                $hasDoctors = true;
+            }
+            if (! $hasDoctors) {
+                $pdf->WriteHTML('<p>No doctors match the selected filters.</p>');
+            }
+
+            $temporaryFile = $this->temporaryDoctorExportFile();
+            $pdf->Output($temporaryFile, Destination::FILE);
+            $response = $this->downloadDoctorExport(
+                $temporaryFile,
+                'doctors_' . date('Y-m-d_H-i-s') . '.pdf',
+                'application/pdf'
+            );
+            $cleanupScheduled = true;
+
+            return $response;
+        } catch (DomainException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            log_message('error', '[DoctorController::exportPdf] ' . $e->getMessage());
+
+            return $this->errorResponse('Unable to export doctors to PDF.', 500);
+        } finally {
+            if (! $cleanupScheduled && is_string($temporaryFile) && is_file($temporaryFile)) {
+                if (! unlink($temporaryFile)) {
+                    log_message('warning', 'Unable to remove temporary doctor export file.');
+                }
+            }
+        }
+    }
+
+    public function softDelete(int $userId): ResponseInterface
+    {
+        return $this->changeDoctorDeletionState($userId, false);
+    }
+
+    public function restore(int $userId): ResponseInterface
+    {
+        return $this->changeDoctorDeletionState($userId, true);
     }
 
     /**
@@ -341,6 +613,277 @@ class DoctorController extends BaseController
 
             return $this->errorResponse(
                 'Unable to update doctor specializations.',
+                500
+            );
+        }
+    }
+
+    private function doctorDirectoryFilters(): array
+    {
+        $status = strtolower(trim((string) ($this->request->getGet('status') ?? 'active')));
+        $verification = strtolower(
+            trim((string) ($this->request->getGet('verification') ?? 'all'))
+        );
+
+        if (! in_array($status, ['active', 'inactive', 'deleted', 'all'], true)) {
+            throw new DomainException('Invalid status filter.');
+        }
+        if (! in_array($verification, ['pending', 'verified', 'rejected', 'all'], true)) {
+            throw new DomainException('Invalid verification filter.');
+        }
+
+        $sortColumns = [
+            'name'                => 'u.name',
+            'email'               => 'u.email',
+            'registration_number' => 'dp.registration_number',
+            'qualification'       => 'dp.qualification',
+            'experience_years'    => 'dp.experience_years',
+            'consultation_fee'    => 'dp.consultation_fee',
+            'verification_status' => 'dp.verification_status',
+            'status'              => 'u.status',
+            'created_at'          => 'u.created_at',
+        ];
+        $sort = (string) ($this->request->getGet('sort') ?? 'created_at');
+        if (! array_key_exists($sort, $sortColumns)) {
+            $sort = 'created_at';
+        }
+        $order = strtolower((string) ($this->request->getGet('order') ?? 'desc'));
+        if (! in_array($order, ['asc', 'desc'], true)) {
+            $order = 'desc';
+        }
+
+        return [
+            'search'       => trim((string) $this->request->getGet('search')),
+            'status'       => $status,
+            'verification' => $verification,
+            'sort'         => $sort,
+            'sortColumn'   => $sortColumns[$sort],
+            'order'        => $order,
+        ];
+    }
+
+    private function buildDoctorDirectoryQuery($db)
+    {
+        return $db->table('doctor_profiles dp')
+            ->select([
+                'dp.id AS doctor_profile_id',
+                'dp.user_id',
+                'u.name',
+                'u.email',
+                'u.phone',
+                'u.status',
+                'u.deleted_at',
+                'u.created_at',
+                'dp.registration_number',
+                'dp.qualification',
+                'dp.experience_years',
+                'dp.consultation_fee',
+                'dp.verification_status',
+            ])
+            ->select(
+                "(SELECT GROUP_CONCAT(DISTINCT s.name ORDER BY s.name SEPARATOR ', ')
+                    FROM doctor_specializations ds
+                    INNER JOIN specializations s ON s.id = ds.specialization_id
+                    WHERE ds.doctor_profile_id = dp.id) AS specializations",
+                false
+            )
+            ->select(
+                "(SELECT GROUP_CONCAT(DISTINCT r2.slug ORDER BY r2.slug SEPARATOR ', ')
+                    FROM user_roles ur2
+                    INNER JOIN roles r2 ON r2.id = ur2.role_id
+                    WHERE ur2.user_id = u.id) AS roles",
+                false
+            )
+            ->join('users u', 'u.id = dp.user_id', 'inner')
+            ->join('user_roles ur', 'ur.user_id = u.id', 'inner')
+            ->join('roles r', 'r.id = ur.role_id', 'inner')
+            ->where('r.slug', 'doctor');
+    }
+
+    private function applyDoctorDirectoryFilters($builder, array $filters): void
+    {
+        if ($filters['search'] !== '') {
+            $builder->groupStart()
+                ->like('u.name', $filters['search'])
+                ->orLike('u.email', $filters['search'])
+                ->orLike('u.phone', $filters['search'])
+                ->orLike('dp.registration_number', $filters['search'])
+                ->orLike('dp.qualification', $filters['search'])
+                ->groupEnd();
+        }
+
+        switch ($filters['status']) {
+            case 'active':
+                $builder->where('u.status', 'active')
+                    ->where('u.deleted_at', null);
+                break;
+            case 'inactive':
+                $builder->where('u.status', 'inactive')
+                    ->where('u.deleted_at', null);
+                break;
+            case 'deleted':
+                $builder->where('u.deleted_at IS NOT NULL', null, false);
+                break;
+        }
+
+        if ($filters['verification'] !== 'all') {
+            $builder->where('dp.verification_status', $filters['verification']);
+        }
+    }
+
+    private function doctorExportRows(array $filters): \Generator
+    {
+        $db = db_connect();
+        $chunkSize = 500;
+        $offset = 0;
+
+        while (true) {
+            $builder = $this->buildDoctorDirectoryQuery($db);
+            $this->applyDoctorDirectoryFilters($builder, $filters);
+            $rows = $builder
+                ->orderBy($filters['sortColumn'], $filters['order'])
+                ->orderBy('u.id', 'DESC')
+                ->limit($chunkSize, $offset)
+                ->get()
+                ->getResultArray();
+
+            if ($rows === []) {
+                return;
+            }
+
+            yield from $rows;
+            $offset += $chunkSize;
+        }
+    }
+
+    private function exportDoctorAccountStatus(array $doctor): string
+    {
+        if (! empty($doctor['deleted_at'])) {
+            return 'Deleted';
+        }
+
+        return ucfirst((string) ($doctor['status'] ?? 'Unknown'));
+    }
+
+    private function doctorPdfTable(array $doctors): string
+    {
+        $html = '<table><thead><tr><th>ID</th><th>Doctor</th><th>Email</th>'
+            . '<th>Phone</th><th>Registration</th><th>Qualification</th>'
+            . '<th>Specializations</th><th>Experience</th><th>Fee</th>'
+            . '<th>Verification</th><th>Status</th></tr></thead><tbody>';
+
+        foreach ($doctors as $doctor) {
+            $values = [
+                $doctor['user_id'] ?? '',
+                $doctor['name'] ?? '',
+                $doctor['email'] ?? '',
+                $doctor['phone'] ?? '',
+                $doctor['registration_number'] ?? '',
+                $doctor['qualification'] ?? '',
+                $doctor['specializations'] ?? '',
+                $doctor['experience_years'] ?? '',
+                $doctor['consultation_fee'] ?? '',
+                $doctor['verification_status'] ?? '',
+                $this->exportDoctorAccountStatus($doctor),
+            ];
+            $html .= '<tr>';
+            foreach ($values as $value) {
+                $html .= '<td>' . htmlspecialchars(
+                    (string) $value,
+                    ENT_QUOTES | ENT_SUBSTITUTE,
+                    'UTF-8'
+                ) . '</td>';
+            }
+            $html .= '</tr>';
+        }
+
+        return $html . '</tbody></table>';
+    }
+
+    private function temporaryDoctorExportFile(): string
+    {
+        $directory = WRITEPATH . 'cache/exports';
+        if (
+            ! is_dir($directory)
+            && ! mkdir($directory, 0750, true)
+            && ! is_dir($directory)
+        ) {
+            throw new RuntimeException('Unable to prepare export directory.');
+        }
+
+        $file = tempnam($directory, 'doctor_export_');
+        if ($file === false) {
+            throw new RuntimeException('Unable to create temporary export file.');
+        }
+
+        return $file;
+    }
+
+    private function downloadDoctorExport(
+        string $path,
+        string $filename,
+        string $mimeType
+    ): ResponseInterface {
+        $response = $this->response->download($path, null, true);
+        if ($response === null) {
+            throw new RuntimeException('Unable to prepare export download.');
+        }
+
+        $response
+            ->setFileName($filename)
+            ->setContentType($mimeType, '')
+            ->noCache();
+
+        register_shutdown_function(static function () use ($path): void {
+            if (is_file($path) && ! unlink($path)) {
+                log_message('warning', 'Unable to remove temporary doctor export file.');
+            }
+        });
+
+        return $response;
+    }
+
+    private function changeDoctorDeletionState(
+        int $userId,
+        bool $restore
+    ): ResponseInterface {
+        $actorUserId = $this->getActorUserId();
+        if ($actorUserId === null) {
+            return $this->errorResponse('Authentication is required.', 401);
+        }
+
+        try {
+            $result = $restore
+                ? $this->doctorProfileService->restoreDoctor(
+                    $userId,
+                    $actorUserId,
+                    $this->requestContext()
+                )
+                : $this->doctorProfileService->softDeleteDoctor(
+                    $userId,
+                    $actorUserId,
+                    $this->requestContext()
+                );
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => $restore
+                    ? 'Doctor restored successfully.'
+                    : 'Doctor soft-deleted successfully.',
+                'data' => $result,
+            ]);
+        } catch (DomainException $e) {
+            return $this->errorResponse($e->getMessage(), 403);
+        } catch (RuntimeException $e) {
+            return $this->handleRuntimeException($e);
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[DoctorController::changeDoctorDeletionState] ' . $e->getMessage()
+            );
+
+            return $this->errorResponse(
+                $restore ? 'Unable to restore doctor.' : 'Unable to delete doctor.',
                 500
             );
         }
