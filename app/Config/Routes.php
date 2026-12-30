@@ -59,16 +59,40 @@ $routes->group('api/v1', [
     |--------------------------------------------------------------------------
     */
 
-    $routes->group('patients', [
-        'filter' => ['auth', 'permission:patients.view'],
-    ], static function ($routes) {
+    $routes->group('patients', static function ($routes) {
 
-        $routes->get('', 'PatientController::index');
+        // Patient self-service.
+        $routes->get(
+            'me',
+            'PatientController::me',
+            ['filter' => 'auth']
+        );
+
+        $routes->put(
+            'me',
+            'PatientController::updateMe',
+            ['filter' => 'auth']
+        );
+
+        // Administrative patient management.
+        $routes->post(
+            '/',
+            'PatientController::create',
+            ['filter' => ['auth', 'permission:patients.manage']]
+        );
 
         $routes->get(
             '(:num)',
-            'PatientController::show/$1'
+            'PatientController::show/$1',
+            ['filter' => ['auth', 'permission:patients.view']]
         );
+
+        $routes->put(
+            '(:num)',
+            'PatientController::update/$1',
+            ['filter' => ['auth', 'permission:patients.manage']]
+        );
+
     });
 
 
