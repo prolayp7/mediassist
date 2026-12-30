@@ -28,20 +28,37 @@ class AuthenticationFilter implements FilterInterface
         RequestInterface $request,
         $arguments = null
     ) {
-        $authorizationHeader = $request->getHeaderLine('Authorization');
+        $authorizationHeader = trim(
+            $request->getHeaderLine('Authorization')
+        );
 
+        $token = null;
+
+        // 1. Prefer an Authorization Bearer token.
         if (
-            $authorizationHeader === '' ||
-            ! preg_match(
+            $authorizationHeader !== '' &&
+            preg_match(
                 '/^Bearer\s+(.+)$/i',
-                trim($authorizationHeader),
+                $authorizationHeader,
                 $matches
             )
         ) {
-            return $this->unauthorized();
+            $token = trim($matches[1]);
+        } elseif ($authorizationHeader === '') {
+
+            // 2. Fall back to the browser's HttpOnly access-token cookie.
+            $cookieToken = $request->getCookie(
+                'mediassist_access_token'
+            );
+
+            if (is_string($cookieToken) && $cookieToken !== '') {
+                $token = $cookieToken;
+            }
         }
 
-        $token = trim($matches[1]);
+        if (!is_string($token) || $token === '') {
+            return $this->unauthorized();
+        }
 
         // Validate signature, issuer, audience and expiration.
         $claims = $this->jwtService->validateAccessToken($token);

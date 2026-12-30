@@ -156,15 +156,31 @@ class AuthController extends BaseController
             $ipAddress
         );
 
-        // Extract refresh token for the HttpOnly cookie.
+        // Determine whether this is a browser-cookie authentication request.
+        $cookieAuthentication = (
+            $this->request->getHeaderLine('X-Auth-Mode') === 'cookie'
+        );
+
+        // Extract tokens before removing sensitive fields from the response.
         $refreshToken = $result['refresh_token'];
+        $accessToken = $result['access_token'];
+
+        $this->setRefreshCookie($refreshToken);
+
+        if ($cookieAuthentication) {
+            $this->setAccessCookie(
+                $accessToken,
+                (int) $result['access_token_expires_in']
+            );
+
+            // Do not expose the access token to browser JavaScript.
+            unset($result['access_token']);
+        }
 
         unset(
             $result['refresh_token'],
             $result['refresh_token_expires_at']
         );
-
-        $this->setRefreshCookie($refreshToken);
 
         return $this->response
             ->setStatusCode(200)
@@ -181,10 +197,37 @@ class AuthController extends BaseController
      */
     public function logout()
     {
-        $authorizationHeader = $this->request->getHeaderLine('Authorization');
+        $authorizationHeader = trim(
+            $this->request->getHeaderLine('Authorization')
+        );
 
-        // Extract Bearer token.
-        if (!preg_match('/^Bearer\s+(.+)$/i', trim($authorizationHeader), $matches)) {
+        $accessToken = null;
+
+        // 1. Prefer Authorization Bearer token.
+        if (
+            $authorizationHeader !== '' &&
+            preg_match(
+                '/^Bearer\s+(.+)$/i',
+                $authorizationHeader,
+                $matches
+            )
+        ) {
+            $accessToken = trim($matches[1]);
+        } elseif ($authorizationHeader === '') {
+
+            // 2. Fall back to the browser's HttpOnly access-token cookie.
+            $cookieToken = $this->request->getCookie(
+                'mediassist_access_token'
+            );
+
+            if (is_string($cookieToken) && $cookieToken !== '') {
+                $accessToken = $cookieToken;
+            }
+        }
+
+        // No access token available.
+        if (!is_string($accessToken) || $accessToken === '') {
+            $this->clearAccessCookie();
             $this->clearRefreshTokenCookie();
 
             return $this->response
@@ -195,47 +238,48 @@ class AuthController extends BaseController
                 ]);
         }
 
-        $accessToken = trim($matches[1]);
-
-        // Read refresh token from HttpOnly cookie.
-        $refreshToken = $this->request->getCookie('mediassist_refresh_token');
+        // Read the refresh token from its HttpOnly cookie.
+        $refreshToken = $this->request->getCookie(
+            self::REFRESH_COOKIE
+        );
 
         try {
-            $loggedOut = $this->authenticationService->logout(
+            // Revoke the access token and refresh-token session.
+            $this->authenticationService->logout(
                 $accessToken,
                 is_string($refreshToken) ? $refreshToken : null
             );
 
+            // Record logout activity.
+            $this->auditLogService->record(
+                (int) $this->request->getServer('AUTHENTICATED_USER_ID'),
+                'auth.logout',
+                'user',
+                (string) $this->request->getServer('AUTHENTICATED_USER_ID')
+            );
+
+            $this->clearAccessCookie();
             $this->clearRefreshTokenCookie();
 
-            if (!$loggedOut) {
-                return $this->response
-                    ->setStatusCode(401)
-                    ->setJSON([
-                        'success' => false,
-                        'message' => 'Unable to authenticate the request.',
-                    ]);
-            }
-
-            return $this->response
-                ->setStatusCode(200)
-                ->setJSON([
-                    'success' => true,
-                    'message' => 'Logged out successfully.',
-                ]);
-
-        } catch (\Throwable $exception) {
-            log_message('error', 'Logout failed: {message}', [
-                'message' => $exception->getMessage(),
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Logout successful.',
             ]);
+        } catch (\Throwable $exception) {
+            log_message(
+                'error',
+                'Logout failed: {message}',
+                ['message' => $exception->getMessage()]
+            );
 
+            $this->clearAccessCookie();
             $this->clearRefreshTokenCookie();
 
             return $this->response
                 ->setStatusCode(500)
                 ->setJSON([
                     'success' => false,
-                    'message' => 'An error occurred while logging out.',
+                    'message' => 'Unable to complete logout.',
                 ]);
         }
     }
@@ -277,10 +321,25 @@ class AuthController extends BaseController
         // Extract the rotated refresh token.
         $newRefreshToken = $result['refresh_token'];
 
+        $cookieAuthentication = (
+            $this->request->getHeaderLine('X-Auth-Mode') === 'cookie'
+        );
+
+        if ($cookieAuthentication) {
+            $this->setAccessCookie(
+                $result['access_token'],
+                (int) $result['access_token_expires_in']
+            );
+        }
+
         unset(
             $result['refresh_token'],
             $result['refresh_token_expires_at']
         );
+
+        if ($cookieAuthentication) {
+            unset($result['access_token']);
+        }
 
         // Send replacement refresh token.
         $this->setRefreshCookie($newRefreshToken);
@@ -791,7 +850,7 @@ class AuthController extends BaseController
             $token,
             3600,
             '',
-            '/api/v1/auth',
+            '/api/v1',
             '',
             $this->request->isSecure(),
             false,
@@ -943,5 +1002,36 @@ private function clearFailedLoginCounter(
                 'message' => $exception->getMessage(),
             ]);
         }
+    }
+
+
+    /**
+     * Set the access token as an HttpOnly cookie.
+     */
+    private function setAccessCookie(
+        string $token,
+        int $expiresIn
+    ): void {
+        $this->response->setCookie([
+            'name' => 'mediassist_access_token',
+            'value' => $token,
+            'expire' => max(1, $expiresIn),
+            'path' => '/',
+            'secure' => $this->request->isSecure(),
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+    }
+
+    /**
+     * Clear the browser access-token cookie.
+     */
+    private function clearAccessCookie(): void
+    {
+        $this->response->deleteCookie(
+            'mediassist_access_token',
+            '',
+            '/'
+        );
     }
 }

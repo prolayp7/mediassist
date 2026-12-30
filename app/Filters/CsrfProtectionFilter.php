@@ -20,10 +20,32 @@ class CsrfProtectionFilter implements FilterInterface
         RequestInterface $request,
         $arguments = null
     ) {
+        /*
+         * Some endpoints, especially browser login, must always
+         * enforce CSRF protection even if an Authorization header
+         * happens to be present.
+         */
+        $csrfRequired = is_array($arguments)
+            && in_array('required', $arguments, true);
+
+        /*
+         * External API clients using Bearer authentication do not
+         * rely on automatically attached browser cookies.
+         *
+         * Their actual token validity is checked by AuthenticationFilter.
+         *
+         * Do not apply this exemption to endpoints marked "required".
+         */
+        if (! $csrfRequired && $this->usesBearerAuthentication($request)) {
+            return null;
+        }
+
+        // Validate the request Origin.
         if (! $this->isAllowedOrigin($request)) {
             return $this->forbidden();
         }
 
+        // Reject cross-site browser requests.
         $fetchSite = strtolower(
             $request->getHeaderLine('Sec-Fetch-Site')
         );
@@ -32,14 +54,17 @@ class CsrfProtectionFilter implements FilterInterface
             return $this->forbidden();
         }
 
+        // Read the CSRF cookie.
         $cookieToken = $request->getCookie(
             'mediassist_csrf_token'
         );
 
+        // Read the CSRF request header.
         $headerToken = $request->getHeaderLine(
             'X-CSRF-Token'
         );
 
+        // Validate cookie/header equality and token signature.
         if (
             ! is_string($cookieToken) ||
             $cookieToken === '' ||
@@ -61,6 +86,29 @@ class CsrfProtectionFilter implements FilterInterface
         // No post-processing required.
     }
 
+    /**
+     * Determine whether the request uses Bearer authentication.
+     *
+     * This only identifies the authentication transport.
+     * AuthenticationFilter remains responsible for validating
+     * the actual JWT.
+     */
+    private function usesBearerAuthentication(
+        RequestInterface $request
+    ): bool {
+        $authorizationHeader = trim(
+            $request->getHeaderLine('Authorization')
+        );
+
+        return preg_match(
+            '/^Bearer\s+\S+$/i',
+            $authorizationHeader
+        ) === 1;
+    }
+
+    /**
+     * Validate the request Origin against configured origins.
+     */
     private function isAllowedOrigin(
         RequestInterface $request
     ): bool {
@@ -69,7 +117,6 @@ class CsrfProtectionFilter implements FilterInterface
             '/'
         );
 
-        // Browser requests to these endpoints must provide Origin.
         if ($origin === '') {
             return false;
         }
@@ -89,6 +136,9 @@ class CsrfProtectionFilter implements FilterInterface
         return in_array($origin, $allowedOrigins, true);
     }
 
+    /**
+     * Return a standardized CSRF validation error.
+     */
     private function forbidden(): ResponseInterface
     {
         return service('response')
