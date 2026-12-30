@@ -109,6 +109,20 @@ $routes->group('api/v1', [
             ],
         ]);
 
+        $routes->get('export/excel', 'PatientController::exportExcel', [
+            'filter' => [
+                'auth',
+                'permission:patients.view',
+            ],
+        ]);
+
+        $routes->get('export/pdf', 'PatientController::exportPdf', [
+            'filter' => [
+                'auth',
+                'permission:patients.view',
+            ],
+        ]);
+
         $routes->get('(:num)/picture', 'PatientController::picture/$1', [
             'filter' => [
                 'auth',

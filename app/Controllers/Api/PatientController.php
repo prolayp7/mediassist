@@ -6,8 +6,16 @@ use App\Controllers\BaseController;
 use App\Services\PatientProfileService;
 use CodeIgniter\HTTP\ResponseInterface;
 use InvalidArgumentException;
+use Mpdf\Mpdf;
+use Mpdf\Output\Destination;
 use RuntimeException;
 use DomainException; //This ensures authorization failures return HTTP 403 instead of being reported as server errors.
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Settings;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\Cache\Adapter\FilesystemAdapter;
+use Symfony\Component\Cache\Psr16Cache;
 use Throwable;
 
 class PatientController extends BaseController
@@ -57,14 +65,7 @@ class PatientController extends BaseController
             }
 
             // Allowlisted sorting.
-            $sortColumns = [
-                'name'       => 'users.name',
-                'email'      => 'users.email',
-                'phone'      => 'users.phone',
-                'status'     => 'users.status',
-                'created_at' => 'users.created_at',
-                'date_of_birth' => 'patient_profiles.date_of_birth',
-            ];
+            $sortColumns = $this->patientSortColumns();
 
             $sort = (string) ($this->request->getGet('sort') ?? 'created_at');
 
@@ -81,98 +82,6 @@ class PatientController extends BaseController
             if (! in_array($order, ['asc', 'desc'], true)) {
                 $order = 'desc';
             }
-
-            /*
-            * Base query.
-            *
-            * The correlated subquery retrieves role names without
-            * multiplying patient rows through a role join.
-            */
-            $buildQuery = static function () use ($db) {
-                return $db->table('patient_profiles')
-                    ->select([
-                        'patient_profiles.id AS patient_profile_id',
-                        'patient_profiles.user_id',
-                        'users.name',
-                        'users.email',
-                        'users.phone',
-                        'users.status',
-                        'users.deleted_at',
-                        'users.created_at',
-                        'patient_profiles.date_of_birth',
-                        'patient_profiles.gender',
-                        'patient_profiles.address',
-                        'patient_profiles.profile_picture',
-                        'patient_profiles.emergency_contact_name',
-                        'patient_profiles.emergency_contact_phone',
-                    ])
-                    ->select(
-                        "(SELECT GROUP_CONCAT(DISTINCT r.slug ORDER BY r.slug SEPARATOR ', ')
-                        FROM user_roles ur
-                        INNER JOIN roles r ON r.id = ur.role_id
-                        WHERE ur.user_id = users.id) AS roles",
-                        false
-                    )
-                    ->join(
-                        'users',
-                        'users.id = patient_profiles.user_id',
-                        'inner'
-                    );
-            };
-
-            /*
-            * Apply filters.
-            */
-            $applyFilters = static function ($builder) use (
-                $search,
-                $status,
-                $db
-            ) {
-                // Search by patient name, email or phone.
-                if ($search !== '') {
-                    $builder->groupStart()
-                        ->like('users.name', $search)
-                        ->orLike('users.email', $search)
-                        ->orLike('users.phone', $search)
-                        ->groupEnd();
-                }
-
-                // Account status.
-                switch ($status) {
-                    case 'active':
-                        $builder->where('users.status', 'active')
-                            ->where('users.deleted_at', null);
-                        break;
-
-                    case 'inactive':
-                        $builder->where('users.status', 'inactive')
-                            ->where('users.deleted_at', null);
-                        break;
-
-                    case 'deleted':
-                        $builder->where('users.deleted_at IS NOT NULL', null, false);
-                        break;
-
-                    case 'all':
-                        // Include active, inactive and soft-deleted accounts.
-                        break;
-                }
-
-                // This endpoint is for patients only.
-                $builder->where(
-                    "EXISTS (
-                        SELECT 1
-                        FROM user_roles ur
-                        INNER JOIN roles r ON r.id = ur.role_id
-                        WHERE ur.user_id = users.id
-                        AND r.slug = 'patient'
-                    )",
-                    null,
-                    false
-                );
-
-                return $builder;
-            };
 
             /*
             * Total records before applying filters.
@@ -194,9 +103,13 @@ class PatientController extends BaseController
             /*
             * Total records after applying filters.
             */
-            $filteredBuilder = $buildQuery();
-
-            $applyFilters($filteredBuilder);
+            $filteredBuilder = $db->table('patient_profiles')
+                ->join(
+                    'users',
+                    'users.id = patient_profiles.user_id',
+                    'inner'
+                );
+            $this->applyPatientFilters($filteredBuilder, $search, $status);
 
             $filteredResult = $filteredBuilder
                 ->select('COUNT(DISTINCT users.id) AS filtered_total', false)
@@ -208,9 +121,8 @@ class PatientController extends BaseController
             /*
             * Retrieve only the requested page.
             */
-            $dataBuilder = $buildQuery();
-
-            $applyFilters($dataBuilder);
+            $dataBuilder = $this->buildPatientQuery($db);
+            $this->applyPatientFilters($dataBuilder, $search, $status);
 
             $patients = $dataBuilder
                 ->orderBy($sortColumn, $order)
@@ -253,6 +165,234 @@ class PatientController extends BaseController
                 'Unable to retrieve patients.',
                 500
             );
+        }
+    }
+
+    /**
+     * Export all matching patients as a memory-cached Excel workbook.
+     */
+    public function exportExcel(): ResponseInterface
+    {
+        $temporaryFile = null;
+        $spreadsheet = null;
+        $cellCache = null;
+        $cleanupScheduled = false;
+
+        try {
+            $filters = $this->patientExportFilters();
+            $cacheDirectory = WRITEPATH . 'cache';
+
+            if (
+                ! is_dir($cacheDirectory)
+                && ! mkdir($cacheDirectory, 0750, true)
+                && ! is_dir($cacheDirectory)
+            ) {
+                throw new RuntimeException('Unable to prepare spreadsheet cache directory.');
+            }
+
+            $cachePool = new FilesystemAdapter(
+                'patient_export_' . bin2hex(random_bytes(8)),
+                0,
+                $cacheDirectory
+            );
+            $cellCache = new Psr16Cache($cachePool);
+            Settings::setCache($cellCache);
+
+            $spreadsheet = new Spreadsheet();
+            $sheet = $spreadsheet->getActiveSheet();
+            $sheet->setTitle('Patients');
+
+            $headers = [
+                'Patient ID',
+                'Patient',
+                'Email',
+                'Phone',
+                'Date of Birth',
+                'Gender',
+                'Status',
+                'Registered',
+            ];
+            $sheet->fromArray($headers, null, 'A1');
+            $sheet->getStyle('A1:H1')->getFont()->setBold(true);
+            $sheet->freezePane('A2');
+            $sheet->setAutoFilter('A1:H1');
+
+            $columnWidths = [
+                'A' => 14,
+                'B' => 28,
+                'C' => 34,
+                'D' => 20,
+                'E' => 18,
+                'F' => 14,
+                'G' => 14,
+                'H' => 22,
+            ];
+            foreach ($columnWidths as $column => $width) {
+                $sheet->getColumnDimension($column)->setWidth($width);
+            }
+
+            $rowNumber = 2;
+
+            foreach ($this->patientExportRows($filters) as $patient) {
+                $values = [
+                    $patient['user_id'] ?? '',
+                    $patient['name'] ?? '',
+                    $patient['email'] ?? '',
+                    $patient['phone'] ?? '',
+                    $patient['date_of_birth'] ?? '',
+                    $patient['gender'] ?? '',
+                    $this->exportPatientStatus($patient),
+                    $patient['created_at'] ?? '',
+                ];
+
+                foreach ($values as $index => $value) {
+                    $column = chr(ord('A') + $index);
+                    $sheet->setCellValueExplicit(
+                        $column . $rowNumber,
+                        (string) $value,
+                        DataType::TYPE_STRING
+                    );
+                }
+
+                $rowNumber++;
+            }
+
+            $temporaryFile = $this->temporaryExportFile();
+            $writer = new Xlsx($spreadsheet);
+            $writer->setPreCalculateFormulas(false);
+            $writer->save($temporaryFile);
+
+            $spreadsheet->disconnectWorksheets();
+            $spreadsheet = null;
+            Settings::setCache(null);
+
+            if (! $cellCache->clear()) {
+                log_message('warning', 'Unable to clear the patient spreadsheet cell cache.');
+            }
+            $cellCache = null;
+
+            $response = $this->downloadExport(
+                $temporaryFile,
+                'patients_' . date('Y-m-d_H-i-s') . '.xlsx',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            );
+            $cleanupScheduled = true;
+
+            return $response;
+        } catch (DomainException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            log_message('error', '[PatientController::exportExcel] ' . $e->getMessage());
+
+            return $this->errorResponse('Unable to export patients to Excel.', 500);
+        } finally {
+            if ($spreadsheet instanceof Spreadsheet) {
+                $spreadsheet->disconnectWorksheets();
+            }
+            Settings::setCache(null);
+
+            if ($cellCache instanceof Psr16Cache) {
+                try {
+                    if (! $cellCache->clear()) {
+                        log_message('warning', 'Unable to clear the patient spreadsheet cell cache.');
+                    }
+                } catch (Throwable $cleanupError) {
+                    log_message(
+                        'warning',
+                        'Unable to clear the patient spreadsheet cell cache: '
+                            . $cleanupError->getMessage()
+                    );
+                }
+            }
+
+            if (! $cleanupScheduled && is_string($temporaryFile) && is_file($temporaryFile)) {
+                if (! unlink($temporaryFile)) {
+                    log_message('warning', 'Unable to remove temporary patient export file.');
+                }
+            }
+        }
+    }
+
+    /**
+     * Export all matching patients as a chunk-rendered PDF.
+     */
+    public function exportPdf(): ResponseInterface
+    {
+        $temporaryFile = null;
+        $cleanupScheduled = false;
+
+        try {
+            $filters = $this->patientExportFilters();
+            $tempDirectory = WRITEPATH . 'cache/mpdf';
+
+            if (
+                ! is_dir($tempDirectory)
+                && ! mkdir($tempDirectory, 0750, true)
+                && ! is_dir($tempDirectory)
+            ) {
+                throw new RuntimeException('Unable to prepare PDF temporary directory.');
+            }
+
+            $pdf = new Mpdf([
+                'format'  => 'A4-L',
+                'mode'    => 'utf-8',
+                'tempDir' => $tempDirectory,
+            ]);
+            $pdf->WriteHTML(
+                '<style>
+                    body { font-family: sans-serif; font-size: 9pt; }
+                    h1 { font-size: 16pt; margin-bottom: 12px; }
+                    table { border-collapse: collapse; width: 100%; }
+                    th, td { border: 1px solid #bbb; padding: 5px; }
+                    th { background-color: #e9ecef; }
+                </style><h1>Patient Records</h1>'
+            );
+
+            $hasPatients = false;
+            $batch = [];
+
+            foreach ($this->patientExportRows($filters) as $patient) {
+                $batch[] = $patient;
+
+                if (count($batch) === 200) {
+                    $pdf->WriteHTML($this->patientPdfTable($batch));
+                    $batch = [];
+                    $hasPatients = true;
+                }
+            }
+
+            if ($batch !== []) {
+                $pdf->WriteHTML($this->patientPdfTable($batch));
+                $hasPatients = true;
+            }
+
+            if (! $hasPatients) {
+                $pdf->WriteHTML('<p>No patients match the selected filters.</p>');
+            }
+
+            $temporaryFile = $this->temporaryExportFile();
+            $pdf->Output($temporaryFile, Destination::FILE);
+
+            $response = $this->downloadExport(
+                $temporaryFile,
+                'patients_' . date('Y-m-d_H-i-s') . '.pdf',
+                'application/pdf'
+            );
+            $cleanupScheduled = true;
+
+            return $response;
+        } catch (DomainException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            log_message('error', '[PatientController::exportPdf] ' . $e->getMessage());
+
+            return $this->errorResponse('Unable to export patients to PDF.', 500);
+        } finally {
+            if (! $cleanupScheduled && is_string($temporaryFile) && is_file($temporaryFile)) {
+                if (! unlink($temporaryFile)) {
+                    log_message('warning', 'Unable to remove temporary patient export file.');
+                }
+            }
         }
     }
 
@@ -772,6 +912,256 @@ class PatientController extends BaseController
             'An internal error occurred while processing the request.',
             500
         );
+    }
+
+    private function patientSortColumns(): array
+    {
+        return [
+            'name'          => 'users.name',
+            'email'         => 'users.email',
+            'phone'         => 'users.phone',
+            'status'        => 'users.status',
+            'created_at'    => 'users.created_at',
+            'date_of_birth' => 'patient_profiles.date_of_birth',
+        ];
+    }
+
+    private function buildPatientQuery($db)
+    {
+        return $db->table('patient_profiles')
+            ->select([
+                'patient_profiles.id AS patient_profile_id',
+                'patient_profiles.user_id',
+                'users.name',
+                'users.email',
+                'users.phone',
+                'users.status',
+                'users.deleted_at',
+                'users.created_at',
+                'patient_profiles.date_of_birth',
+                'patient_profiles.gender',
+                'patient_profiles.address',
+                'patient_profiles.profile_picture',
+                'patient_profiles.emergency_contact_name',
+                'patient_profiles.emergency_contact_phone',
+            ])
+            ->select(
+                "(SELECT GROUP_CONCAT(DISTINCT r.slug ORDER BY r.slug SEPARATOR ', ')
+                FROM user_roles ur
+                INNER JOIN roles r ON r.id = ur.role_id
+                WHERE ur.user_id = users.id) AS roles",
+                false
+            )
+            ->join(
+                'users',
+                'users.id = patient_profiles.user_id',
+                'inner'
+            );
+    }
+
+    private function applyPatientFilters($builder, string $search, string $status): void
+    {
+        if ($search !== '') {
+            $builder->groupStart()
+                ->like('users.name', $search)
+                ->orLike('users.email', $search)
+                ->orLike('users.phone', $search)
+                ->groupEnd();
+        }
+
+        switch ($status) {
+            case 'active':
+                $builder->where('users.status', 'active')
+                    ->where('users.deleted_at', null);
+                break;
+
+            case 'inactive':
+                $builder->where('users.status', 'inactive')
+                    ->where('users.deleted_at', null);
+                break;
+
+            case 'deleted':
+                $builder->where('users.deleted_at IS NOT NULL', null, false);
+                break;
+
+            case 'all':
+                break;
+        }
+
+        $builder->where(
+            "EXISTS (
+                SELECT 1
+                FROM user_roles ur
+                INNER JOIN roles r ON r.id = ur.role_id
+                WHERE ur.user_id = users.id
+                AND r.slug = 'patient'
+            )",
+            null,
+            false
+        );
+    }
+
+    private function patientExportFilters(): array
+    {
+        $search = trim((string) $this->request->getGet('search'));
+        $status = strtolower(
+            trim((string) ($this->request->getGet('status') ?? 'active'))
+        );
+
+        if (! in_array($status, ['active', 'inactive', 'deleted', 'all'], true)) {
+            throw new DomainException('Invalid status filter.');
+        }
+
+        $sort = (string) ($this->request->getGet('sort') ?? 'created_at');
+        $sortColumns = $this->patientSortColumns();
+
+        if (! array_key_exists($sort, $sortColumns)) {
+            $sort = 'created_at';
+        }
+
+        $order = strtolower((string) ($this->request->getGet('order') ?? 'desc'));
+
+        if (! in_array($order, ['asc', 'desc'], true)) {
+            $order = 'desc';
+        }
+
+        return [
+            'search'     => $search,
+            'status'     => $status,
+            'sortColumn' => $sortColumns[$sort],
+            'order'      => $order,
+        ];
+    }
+
+    /**
+     * Yield bounded result chunks, preserving the listing's filters and ordering.
+     */
+    private function patientExportRows(array $filters): \Generator
+    {
+        $db = db_connect();
+        $chunkSize = 500;
+        $offset = 0;
+
+        while (true) {
+            $builder = $this->buildPatientQuery($db);
+            $this->applyPatientFilters(
+                $builder,
+                $filters['search'],
+                $filters['status']
+            );
+
+            $rows = $builder
+                ->orderBy($filters['sortColumn'], $filters['order'])
+                ->orderBy('users.id', 'DESC')
+                ->limit($chunkSize, $offset)
+                ->get()
+                ->getResultArray();
+
+            if ($rows === []) {
+                return;
+            }
+
+            yield from $rows;
+
+            $rowCount = count($rows);
+            unset($rows);
+
+            if ($rowCount < $chunkSize) {
+                return;
+            }
+
+            $offset += $rowCount;
+        }
+    }
+
+    private function exportPatientStatus(array $patient): string
+    {
+        if (! empty($patient['deleted_at'])) {
+            return 'Deleted';
+        }
+
+        return ucfirst((string) ($patient['status'] ?? 'Unknown'));
+    }
+
+    private function patientPdfTable(array $patients): string
+    {
+        $html = '<table><thead><tr>'
+            . '<th>Patient ID</th><th>Patient</th><th>Email</th><th>Phone</th>'
+            . '<th>Date of Birth</th><th>Gender</th><th>Status</th><th>Registered</th>'
+            . '</tr></thead><tbody>';
+
+        foreach ($patients as $patient) {
+            $values = [
+                $patient['user_id'] ?? '',
+                $patient['name'] ?? '',
+                $patient['email'] ?? '',
+                $patient['phone'] ?? '',
+                $patient['date_of_birth'] ?? '',
+                $patient['gender'] ?? '',
+                $this->exportPatientStatus($patient),
+                $patient['created_at'] ?? '',
+            ];
+
+            $html .= '<tr>';
+
+            foreach ($values as $value) {
+                $html .= '<td>' . htmlspecialchars(
+                    (string) $value,
+                    ENT_QUOTES | ENT_SUBSTITUTE,
+                    'UTF-8'
+                ) . '</td>';
+            }
+
+            $html .= '</tr>';
+        }
+
+        return $html . '</tbody></table>';
+    }
+
+    private function temporaryExportFile(): string
+    {
+        $directory = WRITEPATH . 'cache/exports';
+
+        if (
+            ! is_dir($directory)
+            && ! mkdir($directory, 0750, true)
+            && ! is_dir($directory)
+        ) {
+            throw new RuntimeException('Unable to prepare export directory.');
+        }
+
+        $file = tempnam($directory, 'patient_export_');
+
+        if ($file === false) {
+            throw new RuntimeException('Unable to create temporary export file.');
+        }
+
+        return $file;
+    }
+
+    private function downloadExport(
+        string $path,
+        string $filename,
+        string $mimeType
+    ): ResponseInterface {
+        $response = $this->response->download($path, null, true);
+
+        if ($response === null) {
+            throw new RuntimeException('Unable to prepare export download.');
+        }
+
+        $response
+            ->setFileName($filename)
+            ->setContentType($mimeType, '')
+            ->noCache();
+
+        register_shutdown_function(static function () use ($path): void {
+            if (is_file($path) && ! unlink($path)) {
+                log_message('warning', 'Unable to remove temporary patient export file.');
+            }
+        });
+
+        return $response;
     }
 
     /**

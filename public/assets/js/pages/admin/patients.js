@@ -349,10 +349,31 @@
         }
     }
 
+    function exportPatients(format) {
+        const params = new URLSearchParams({
+            search: $('#patientSearch').val().trim(),
+            status: $('#patientStatusFilter').val(),
+            sort: $('#patientSort').val(),
+            order: $('#patientOrder').val()
+        });
+
+        window.location.assign(
+            `${MediAssistAPI.baseURL}/patients/export/${format}?${params.toString()}`
+        );
+    }
+
     /**
      * Initialize event handlers.
      */
     function initializePatientsPage() {
+
+        $('#exportPatientsExcel').on('click', function () {
+            exportPatients('excel');
+        });
+
+        $('#exportPatientsPdf').on('click', function () {
+            exportPatients('pdf');
+        });
 
         // Search with debounce.
         $('#patientSearch').on('input', function () {

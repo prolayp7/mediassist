@@ -4,12 +4,22 @@
 
 <div class="container-fluid py-4">
 
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
         <div>
             <h4 class="mb-1">Patient Management</h4>
             <p class="text-muted mb-0">
                 View and manage registered patients.
             </p>
+        </div>
+        <div class="d-flex gap-2">
+            <button type="button" id="exportPatientsExcel"
+                    class="btn btn-outline-success">
+                Export Excel
+            </button>
+            <button type="button" id="exportPatientsPdf"
+                    class="btn btn-outline-danger">
+                Export PDF
+            </button>
         </div>
     </div>
 

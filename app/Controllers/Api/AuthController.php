@@ -3,19 +3,8 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
-use App\Models\{
-    UserModel,
-    RoleModel,
-    PermissionModel
-};
-use App\Services\{
-    AuthenticationService,
-    JwtService,
-    RefreshTokenService,
-    PasswordChangeService,
-    PasswordResetService,
-    AuditLogService
-};
+use App\Models\{UserModel,RoleModel,PermissionModel};
+use App\Services\{AuthenticationService,JwtService,RefreshTokenService,PasswordChangeService,PasswordResetService,AuditLogService};
 use CodeIgniter\HTTP\ResponseInterface;
 
 class AuthController extends BaseController
