@@ -201,6 +201,7 @@ $routes->group('api/v1', [
             'filter' => 'auth'
         ],
         static function ($routes) {
+            
 
             // Availability settings
             $routes->put(
@@ -233,6 +234,11 @@ $routes->group('api/v1', [
             $routes->get(
                 'exceptions/(:segment)',
                 'Api\DoctorAvailabilityController::getDateExceptions/$1/$2'
+            );
+
+            $routes->get(
+                'slots',
+                'Api\DoctorAvailabilityController::getAvailableSlots/$1'
             );
         }
     );

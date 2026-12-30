@@ -3,7 +3,7 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
-use App\Services\DoctorAvailabilityService;
+use App\Services\{DoctorAvailabilityService,AvailabilitySlotService};
 use CodeIgniter\HTTP\ResponseInterface;
 use InvalidArgumentException;
 use DomainException;
@@ -15,6 +15,7 @@ use Throwable;
 class DoctorAvailabilityController extends BaseController
 {
     private ?DoctorAvailabilityService $availabilityService = null;
+    private ?AvailabilitySlotService $slotService = null;
 
     /**
      * Get the availability service.
@@ -24,6 +25,19 @@ class DoctorAvailabilityController extends BaseController
         return $this->availabilityService
             ??= new DoctorAvailabilityService();
     }
+
+
+    /**
+     * Get the availability slot service.
+     */
+    private function slotAvailability(): AvailabilitySlotService
+    {
+        return $this->slotService
+            ??= new AvailabilitySlotService();
+    }
+
+
+   
 
     /**
      * Get authenticated user ID from AuthenticationFilter.
@@ -509,5 +523,72 @@ class DoctorAvailabilityController extends BaseController
         }
 
         return $data[$field];
+    }
+
+     /**
+     * Validate availability slot date.
+     */
+    private function validateSlotDate(string $date): void
+    {
+        $parsedDate = \DateTimeImmutable::createFromFormat(
+            '!Y-m-d',
+            $date
+        );
+
+        $errors = \DateTimeImmutable::getLastErrors();
+
+        if (
+            $parsedDate === false
+            || (
+                $errors !== false
+                && (
+                    $errors['warning_count'] > 0
+                    || $errors['error_count'] > 0
+                )
+            )
+            || $parsedDate->format('Y-m-d') !== $date
+        ) {
+            throw new InvalidArgumentException(
+                'Date must use the YYYY-MM-DD format.'
+            );
+        }
+    }
+
+
+    /**
+     * GET /api/v1/doctors/{id}/availability/slots?date=YYYY-MM-DD
+     *
+     * Retrieve available consultation slots for a doctor.
+     */
+    public function getAvailableSlots(string $id)
+    {
+        try {
+            $doctorProfileId = $this->validateDoctorProfileId($id);
+
+            $date = $this->request->getGet('date');
+
+            if (
+                !is_string($date)
+                || trim($date) === ''
+            ) {
+                throw new InvalidArgumentException(
+                    'The date query parameter is required.'
+                );
+            }
+
+            $this->validateSlotDate($date);
+
+            $result = $this->slotAvailability()->getAvailableSlots(
+                $doctorProfileId,
+                $date
+            );
+
+            return $this->successResponse(
+                $result,
+                'Available slots retrieved successfully.'
+            );
+        } catch (Throwable $e) {
+            return $this->handleException($e);
+        }
     }
 }
