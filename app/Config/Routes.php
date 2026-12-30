@@ -2,394 +2,337 @@
 
 use CodeIgniter\Router\RouteCollection;
 
-/** @var RouteCollection $routes */
+/**
+ * @var RouteCollection $routes
+ */
 
+// ============================================================
+// WEB ROUTES
+// ============================================================
 
-/*
-|--------------------------------------------------------------------------
-| Web Routes
-|--------------------------------------------------------------------------
-*/
+// Home
+$routes->get('/', 'Home::index', [
+    'filter' => 'web-auth',
+]);
 
-// Protected dashboard.
-$routes->get(
-    '/',
-    'Home::index',
-    ['filter' => 'web-auth']
-);
-
-// Public authentication page.
+// Authentication pages
 $routes->get('login', 'Home::login');
-$routes->get('forgot-password', 'Home::forgotPassword');
 $routes->get('register', 'Home::register');
-$routes->get(
-    'consultations/(:num)',
-    'Home::consultationDetails/$1',
-    ['filter' => 'web-auth']
-);
+$routes->get('forgot-password', 'Home::forgotPassword');
+$routes->get('reset-password', 'Home::resetPassword');
 
-/*
-|--------------------------------------------------------------------------
-| API Routes
-|--------------------------------------------------------------------------
-*/
+// Admin pages
+$routes->get('admin/patients', 'Admin\Patients::index', [
+    'filter' => 'web-auth',
+]);
+
+// Consultation pages
+$routes->get('consultations/(:num)', 'Home::consultation/$1', [
+    'filter' => 'web-auth',
+]);
+
+
+// ============================================================
+// API V1 ROUTES
+// ============================================================
 
 $routes->group('api/v1', [
     'namespace' => 'App\Controllers\Api',
 ], static function ($routes) {
 
-
-    /*
-    |--------------------------------------------------------------------------
-    | Authentication Routes
-    |--------------------------------------------------------------------------
-    */
+    // --------------------------------------------------------
+    // AUTHENTICATION ROUTES
+    // --------------------------------------------------------
 
     $routes->group('auth', static function ($routes) {
 
-        $routes->get('session', 'AuthController::sessionStatus');
+        // CSRF
+        $routes->post('csrf', 'AuthController::csrf');
 
-        // CSRF bootstrap - intentionally unprotected.
-        $routes->post(
-            'csrf',
-            'AuthController::csrf'
-        );
-
-        $routes->get(
-            'email-availability',
-            'AuthController::checkEmailAvailability'
-        );
-
+        // Registration
         $routes->post('register', 'AuthController::register', [
             'filter' => 'csrf-protection:required',
         ]);
 
-        // Login - CSRF always required.
-        $routes->post(
-            'login',
-            'AuthController::login',
-            ['filter' => 'csrf-protection:required']
-        );
+        // Login
+        $routes->post('login', 'AuthController::login', [
+            'filter' => 'csrf-protection:required',
+        ]);
 
-        // Refresh access and refresh tokens.
-        $routes->post(
-            'refresh',
-            'AuthController::refresh',
-            ['filter' => 'csrf-protection']
-        );
+        // Session status
+        $routes->get('session', 'AuthController::sessionStatus');
 
-        // Logout.
-        $routes->post(
-            'logout',
-            'AuthController::logout',
-            ['filter' => ['auth', 'csrf-protection']]
-        );
+        // Refresh access token
+        $routes->post('refresh', 'AuthController::refresh', [
+            'filter' => 'csrf-protection',
+        ]);
 
-        
+        // Logout
+        $routes->post('logout', 'AuthController::logout', [
+            'filter' => ['auth', 'csrf-protection'],
+        ]);
 
-        // Password management.
-        $routes->post(
-            'forgot-password',
-            'AuthController::forgotPassword',
-            ['filter' => 'csrf-protection:required']
-        );
+        // Forgot password
+        $routes->post('forgot-password', 'AuthController::forgotPassword', [
+            'filter' => 'csrf-protection:required',
+        ]);
 
-        $routes->post(
-            'reset-password',
-            'AuthController::resetPassword',
-            ['filter' => 'csrf-protection:required']
-        );
+        // Reset password
+        $routes->post('reset-password', 'AuthController::resetPassword', [
+            'filter' => 'csrf-protection:required',
+        ]);
 
-        $routes->post(
-            'change-password',
-            'AuthController::changePassword',
-            ['filter' => ['auth', 'csrf-protection']]
-        );
+        // Change password
+        $routes->post('change-password', 'AuthController::changePassword', [
+            'filter' => ['auth', 'csrf-protection'],
+        ]);
 
-        // Authenticated user information.
-        $routes->get(
-            'me',
-            'AuthController::me',
-            ['filter' => 'auth']
-        );
+        // Current authenticated user
+        $routes->get('me', 'AuthController::me', [
+            'filter' => 'auth',
+        ]);
     });
 
 
-    /*
-    |--------------------------------------------------------------------------
-    | Patient Routes
-    |--------------------------------------------------------------------------
-    */
+    // --------------------------------------------------------
+    // PATIENT ROUTES
+    // --------------------------------------------------------
 
     $routes->group('patients', static function ($routes) {
 
-        // Patient self-service.
-        $routes->get(
-            'me',
-            'PatientController::me',
-            ['filter' => 'auth']
-        );
+        // Administrative patient listing
+        // GET /api/v1/patients
+        $routes->get('', 'PatientController::index', [
+            'filter' => [
+                'auth',
+                'permission:patients.view',
+            ],
+        ]);
 
-        $routes->put(
-            'me',
-            'PatientController::updateMe',
-            ['filter' => ['auth', 'csrf-protection']]
-        );
+        $routes->get('(:num)/picture', 'PatientController::picture/$1', [
+            'filter' => [
+                'auth',
+                'permission:patients.view',
+            ],
+        ]);
 
-        // Administrative patient management.
-        $routes->post(
-            '',
-            'PatientController::create',
-            ['filter' => [
+        // Authenticated patient's own profile
+        $routes->get('me', 'PatientController::me', [
+            'filter' => 'auth',
+        ]);
+
+        $routes->put('me', 'PatientController::updateMe', [
+            'filter' => [
+                'auth',
+                'csrf-protection',
+            ],
+        ]);
+
+        // Create patient
+        $routes->post('', 'PatientController::create', [
+            'filter' => [
                 'auth',
                 'permission:patients.manage',
-                'csrf-protection'
-            ]]
-        );
+                'csrf-protection',
+            ],
+        ]);
 
-        $routes->get(
-            '(:num)',
-            'PatientController::show/$1',
-            ['filter' => [
+        // View patient
+        $routes->get('(:num)', 'PatientController::show/$1', [
+            'filter' => [
                 'auth',
-                'permission:patients.view'
-            ]]
-        );
+                'permission:patients.view',
+            ],
+        ]);
 
-        $routes->put(
-            '(:num)',
-            'PatientController::update/$1',
-            ['filter' => [
+        // Update patient
+        $routes->put('(:num)', 'PatientController::update/$1', [
+            'filter' => [
                 'auth',
                 'permission:patients.manage',
-                'csrf-protection'
-            ]]
-        );
+                'csrf-protection',
+            ],
+        ]);
     });
 
 
-    /*
-    |--------------------------------------------------------------------------
-    | User Management Routes
-    |--------------------------------------------------------------------------
-    */
+    // --------------------------------------------------------
+    // USER MANAGEMENT ROUTES
+    // --------------------------------------------------------
 
     $routes->group('users', [
-        'filter' => ['auth'],
+        'filter' => 'auth',
     ], static function ($routes) {
 
-        $routes->get(
-            '',
-            'UserController::index',
-            ['filter' => 'permission:users.view']
-        );
+        // List users
+        $routes->get('', 'UsersController::index', [
+            'filter' => 'permission:users.view',
+        ]);
 
-        $routes->get(
-            '(:num)',
-            'UserController::show/$1',
-            ['filter' => 'permission:users.view']
-        );
+        // View user
+        $routes->get('(:num)', 'UsersController::show/$1', [
+            'filter' => 'permission:users.view',
+        ]);
 
-        $routes->post(
-            '',
-            'UserController::create',
-            ['filter' => [
+        // Create user
+        $routes->post('', 'UsersController::create', [
+            'filter' => [
                 'permission:users.create',
-                'csrf-protection'
-            ]]
-        );
+                'csrf-protection',
+            ],
+        ]);
 
-        $routes->put(
-            '(:num)',
-            'UserController::update/$1',
-            ['filter' => [
+        // Update user
+        $routes->put('(:num)', 'UsersController::update/$1', [
+            'filter' => [
                 'permission:users.update',
-                'csrf-protection'
-            ]]
-        );
+                'csrf-protection',
+            ],
+        ]);
 
-        $routes->patch(
-            '(:num)/deactivate',
-            'UserController::deactivate/$1',
-            ['filter' => [
+        // Deactivate user
+        $routes->patch('(:num)/deactivate', 'UsersController::deactivate/$1', [
+            'filter' => [
                 'permission:users.deactivate',
-                'csrf-protection'
-            ]]
-        );
+                'csrf-protection',
+            ],
+        ]);
 
-        $routes->put(
-            '(:num)/roles',
-            'UserController::assignRoles/$1',
-            ['filter' => [
+        // Assign roles
+        $routes->put('(:num)/roles', 'UsersController::updateRoles/$1', [
+            'filter' => [
                 'permission:roles.manage',
-                'csrf-protection'
-            ]]
-        );
+                'csrf-protection',
+            ],
+        ]);
     });
 
 
-    /*
-    |--------------------------------------------------------------------------
-    | Doctor Management Routes
-    |--------------------------------------------------------------------------
-    */
+    // --------------------------------------------------------
+    // DOCTOR ROUTES
+    // --------------------------------------------------------
 
     $routes->group('doctors', static function ($routes) {
 
-        // Register doctor.
-        $routes->post(
-            '',
-            'DoctorController::register',
-            ['filter' => [
+        // Create doctor
+        $routes->post('', 'DoctorController::create', [
+            'filter' => [
                 'auth',
                 'permission:doctors.manage',
-                'csrf-protection'
-            ]]
-        );
+                'csrf-protection',
+            ],
+        ]);
 
-        // Retrieve doctor profile.
-        $routes->get(
-            '(:num)',
-            'DoctorController::show/$1',
-            ['filter' => [
+        // View doctor
+        $routes->get('(:num)', 'DoctorController::show/$1', [
+            'filter' => [
                 'auth',
-                'permission:doctors.view'
-            ]]
-        );
+                'permission:doctors.view',
+            ],
+        ]);
 
-        // Update doctor profile.
-        $routes->put(
-            '(:num)',
-            'DoctorController::update/$1',
-            ['filter' => [
+        // Update doctor
+        $routes->put('(:num)', 'DoctorController::update/$1', [
+            'filter' => [
                 'auth',
                 'permission:doctors.manage',
-                'csrf-protection'
-            ]]
-        );
+                'csrf-protection',
+            ],
+        ]);
 
-        // Verify or reject doctor.
-        $routes->patch(
-            '(:num)/verification',
-            'DoctorController::verify/$1',
-            ['filter' => [
+        // Verify doctor
+        $routes->patch('(:num)/verification', 'DoctorController::updateVerification/$1', [
+            'filter' => [
                 'auth',
                 'permission:doctors.manage',
-                'csrf-protection'
-            ]]
-        );
+                'csrf-protection',
+            ],
+        ]);
 
-        // Update doctor specializations.
-        $routes->put(
-            '(:num)/specializations',
-            'DoctorController::updateSpecializations/$1',
-            ['filter' => [
+        // Update doctor specializations
+        $routes->put('(:num)/specializations', 'DoctorController::updateSpecializations/$1', [
+            'filter' => [
                 'auth',
                 'permission:doctors.manage',
-                'csrf-protection'
-            ]]
-        );
+                'csrf-protection',
+            ],
+        ]);
     });
 
 
-    /*
-    |--------------------------------------------------------------------------
-    | Doctor Availability Routes
-    |--------------------------------------------------------------------------
-    */
+    // --------------------------------------------------------
+    // DOCTOR AVAILABILITY ROUTES
+    // --------------------------------------------------------
 
-    $routes->group(
-        'doctors/(:num)/availability',
-        ['filter' => 'auth'],
-        static function ($routes) {
+    $routes->group('doctors/availability', [
+        'filter' => 'auth',
+    ], static function ($routes) {
 
-            // Availability settings.
-            $routes->put(
-                'settings',
-                'DoctorAvailabilityController::saveSettings/$1',
-                ['filter' => 'csrf-protection']
-            );
+        // Update availability settings
+        $routes->put('settings', 'DoctorAvailabilityController::updateSettings', [
+            'filter' => 'csrf-protection',
+        ]);
 
-            $routes->get(
-                'settings',
-                'DoctorAvailabilityController::getSettings/$1'
-            );
+        // Update weekly availability
+        $routes->put('weekly', 'DoctorAvailabilityController::updateWeekly', [
+            'filter' => 'csrf-protection',
+        ]);
 
-            // Weekly availability.
-            $routes->put(
-                'weekly',
-                'DoctorAvailabilityController::replaceWeeklyAvailability/$1',
-                ['filter' => 'csrf-protection']
-            );
+        // Update availability exceptions
+        $routes->put('exceptions', 'DoctorAvailabilityController::updateExceptions', [
+            'filter' => 'csrf-protection',
+        ]);
 
-            $routes->get(
-                'weekly',
-                'DoctorAvailabilityController::getWeeklyAvailability/$1'
-            );
+        // Get availability settings
+        $routes->get('settings', 'DoctorAvailabilityController::getSettings');
 
-            // Date-specific exceptions.
-            $routes->put(
-                'exceptions/(:segment)',
-                'DoctorAvailabilityController::replaceDateExceptions/$1/$2',
-                ['filter' => 'csrf-protection']
-            );
+        // Get weekly availability
+        $routes->get('weekly', 'DoctorAvailabilityController::getWeekly');
 
-            $routes->get(
-                'exceptions/(:segment)',
-                'DoctorAvailabilityController::getDateExceptions/$1/$2'
-            );
+        // Get availability exceptions
+        $routes->get('exceptions', 'DoctorAvailabilityController::getExceptions');
 
-            // Available slots.
-            $routes->get(
-                'slots',
-                'DoctorAvailabilityController::getAvailableSlots/$1'
-            );
-        }
-    );
+        // Get available slots
+        $routes->get('slots', 'DoctorAvailabilityController::getSlots');
+    });
 
 
-    /*
-    |--------------------------------------------------------------------------
-    | Appointment Management Routes
-    |--------------------------------------------------------------------------
-    */
+    // --------------------------------------------------------
+    // APPOINTMENT / CONSULTATION ROUTES
+    // --------------------------------------------------------
 
     $routes->group('appointments', static function ($routes) {
 
-        // Create appointment.
-        $routes->post(
-            '',
-            'AppointmentController::create',
-            ['filter' => ['auth', 'csrf-protection']]
-        );
+        // Create appointment
+        $routes->post('', 'AppointmentController::create', [
+            'filter' => [
+                'auth',
+                'csrf-protection',
+            ],
+        ]);
 
-        // Patient appointments.
-        $routes->get(
-            'patient/me',
-            'AppointmentController::patientAppointments',
-            ['filter' => 'auth']
-        );
+        // Patient's appointments
+        $routes->get('patient/me', 'AppointmentController::patientAppointments', [
+            'filter' => 'auth',
+        ]);
 
-        // Doctor appointments.
-        $routes->get(
-            'doctor/me',
-            'AppointmentController::doctorAppointments',
-            ['filter' => 'auth']
-        );
+        // Doctor's appointments
+        $routes->get('doctor/me', 'AppointmentController::doctorAppointments', [
+            'filter' => 'auth',
+        ]);
 
-        // Appointment details.
-        $routes->get(
-            '(:num)',
-            'AppointmentController::show/$1',
-            ['filter' => 'auth']
-        );
+        // View appointment
+        $routes->get('(:num)', 'AppointmentController::show/$1', [
+            'filter' => 'auth',
+        ]);
 
-        // Appointment status management.
-        $routes->patch(
-            '(:num)/status',
-            'AppointmentController::changeStatus/$1',
-            ['filter' => ['auth', 'csrf-protection']]
-        );
+        // Update appointment status
+        $routes->patch('(:num)/status', 'AppointmentController::updateStatus/$1', [
+            'filter' => [
+                'auth',
+                'csrf-protection',
+            ],
+        ]);
     });
 
 });

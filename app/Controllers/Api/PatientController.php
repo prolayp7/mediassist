@@ -20,6 +20,302 @@ class PatientController extends BaseController
     }
 
     /**
+     * Server-side patient listing.
+     *
+     * GET /api/v1/patients
+     */
+    public function index(): ResponseInterface
+    {
+        try {
+            $db = db_connect();
+
+            // Pagination.
+            $page = max(1, (int) $this->request->getGet('page'));
+
+            $perPage = (int) ($this->request->getGet('perPage') ?? 10);
+            $perPage = max(1, min($perPage, 100));
+
+            $offset = ($page - 1) * $perPage;
+
+            // Search.
+            $search = trim((string) $this->request->getGet('search'));
+
+            // Filters.
+            $status = strtolower(
+                trim((string) ($this->request->getGet('status') ?? 'active'))
+            );
+
+            $allowedStatuses = [
+                'active',
+                'inactive',
+                'deleted',
+                'all',
+            ];
+
+            if (! in_array($status, $allowedStatuses, true)) {
+                return $this->errorResponse('Invalid status filter.', 422);
+            }
+
+            // Allowlisted sorting.
+            $sortColumns = [
+                'name'       => 'users.name',
+                'email'      => 'users.email',
+                'phone'      => 'users.phone',
+                'status'     => 'users.status',
+                'created_at' => 'users.created_at',
+                'date_of_birth' => 'patient_profiles.date_of_birth',
+            ];
+
+            $sort = (string) ($this->request->getGet('sort') ?? 'created_at');
+
+            if (! array_key_exists($sort, $sortColumns)) {
+                $sort = 'created_at';
+            }
+
+            $sortColumn = $sortColumns[$sort];
+
+            $order = strtolower(
+                (string) ($this->request->getGet('order') ?? 'desc')
+            );
+
+            if (! in_array($order, ['asc', 'desc'], true)) {
+                $order = 'desc';
+            }
+
+            /*
+            * Base query.
+            *
+            * The correlated subquery retrieves role names without
+            * multiplying patient rows through a role join.
+            */
+            $buildQuery = static function () use ($db) {
+                return $db->table('patient_profiles')
+                    ->select([
+                        'patient_profiles.id AS patient_profile_id',
+                        'patient_profiles.user_id',
+                        'users.name',
+                        'users.email',
+                        'users.phone',
+                        'users.status',
+                        'users.deleted_at',
+                        'users.created_at',
+                        'patient_profiles.date_of_birth',
+                        'patient_profiles.gender',
+                        'patient_profiles.address',
+                        'patient_profiles.profile_picture',
+                        'patient_profiles.emergency_contact_name',
+                        'patient_profiles.emergency_contact_phone',
+                    ])
+                    ->select(
+                        "(SELECT GROUP_CONCAT(DISTINCT r.slug ORDER BY r.slug SEPARATOR ', ')
+                        FROM user_roles ur
+                        INNER JOIN roles r ON r.id = ur.role_id
+                        WHERE ur.user_id = users.id) AS roles",
+                        false
+                    )
+                    ->join(
+                        'users',
+                        'users.id = patient_profiles.user_id',
+                        'inner'
+                    );
+            };
+
+            /*
+            * Apply filters.
+            */
+            $applyFilters = static function ($builder) use (
+                $search,
+                $status,
+                $db
+            ) {
+                // Search by patient name, email or phone.
+                if ($search !== '') {
+                    $builder->groupStart()
+                        ->like('users.name', $search)
+                        ->orLike('users.email', $search)
+                        ->orLike('users.phone', $search)
+                        ->groupEnd();
+                }
+
+                // Account status.
+                switch ($status) {
+                    case 'active':
+                        $builder->where('users.status', 'active')
+                            ->where('users.deleted_at', null);
+                        break;
+
+                    case 'inactive':
+                        $builder->where('users.status', 'inactive')
+                            ->where('users.deleted_at', null);
+                        break;
+
+                    case 'deleted':
+                        $builder->where('users.deleted_at IS NOT NULL', null, false);
+                        break;
+
+                    case 'all':
+                        // Include active, inactive and soft-deleted accounts.
+                        break;
+                }
+
+                // This endpoint is for patients only.
+                $builder->where(
+                    "EXISTS (
+                        SELECT 1
+                        FROM user_roles ur
+                        INNER JOIN roles r ON r.id = ur.role_id
+                        WHERE ur.user_id = users.id
+                        AND r.slug = 'patient'
+                    )",
+                    null,
+                    false
+                );
+
+                return $builder;
+            };
+
+            /*
+            * Total records before applying filters.
+            */
+            $totalBuilder = $db->table('patient_profiles')
+                ->join(
+                    'users',
+                    'users.id = patient_profiles.user_id',
+                    'inner'
+                );
+
+            $totalResult = $totalBuilder
+                ->select('COUNT(DISTINCT users.id) AS total', false)
+                ->get()
+                ->getRowArray();
+
+            $recordsTotal = (int) ($totalResult['total'] ?? 0);
+
+            /*
+            * Total records after applying filters.
+            */
+            $filteredBuilder = $buildQuery();
+
+            $applyFilters($filteredBuilder);
+
+            $filteredResult = $filteredBuilder
+                ->select('COUNT(DISTINCT users.id) AS filtered_total', false)
+                ->get()
+                ->getRowArray();
+
+            $recordsFiltered = (int) ($filteredResult['filtered_total'] ?? 0);
+
+            /*
+            * Retrieve only the requested page.
+            */
+            $dataBuilder = $buildQuery();
+
+            $applyFilters($dataBuilder);
+
+            $patients = $dataBuilder
+                ->orderBy($sortColumn, $order)
+                ->orderBy('users.id', 'DESC')
+                ->limit($perPage, $offset)
+                ->get()
+                ->getResultArray();
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Patients retrieved successfully.',
+                'data'    => $patients,
+                'meta'    => [
+                    'pagination' => [
+                        'current_page' => $page,
+                        'per_page'     => $perPage,
+                        'total'        => $recordsFiltered,
+                        'total_pages'  => (int) ceil(
+                            $recordsFiltered / $perPage
+                        ),
+                    ],
+                    'recordsTotal'    => $recordsTotal,
+                    'recordsFiltered' => $recordsFiltered,
+                    'filters' => [
+                        'search' => $search,
+                        'status' => $status,
+                        'sort'   => $sort,
+                        'order'  => $order,
+                    ],
+                ],
+            ]);
+
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[PatientController::index] ' . $e->getMessage()
+            );
+
+            return $this->errorResponse(
+                'Unable to retrieve patients.',
+                500
+            );
+        }
+    }
+
+    /**
+     * Serve a patient's profile picture from private application storage.
+     */
+    public function picture(int $userId): ResponseInterface
+    {
+        $profile = db_connect()
+            ->table('patient_profiles')
+            ->select('profile_picture')
+            ->where('user_id', $userId)
+            ->get()
+            ->getRowArray();
+
+        $relativePath = $profile['profile_picture'] ?? null;
+
+        if (
+            ! is_string($relativePath) ||
+            ! str_starts_with($relativePath, 'uploads/patient-profiles/')
+        ) {
+            return $this->response->setStatusCode(404);
+        }
+
+        $fileName = substr($relativePath, strlen('uploads/patient-profiles/'));
+
+        if ($fileName === '' || basename($fileName) !== $fileName) {
+            return $this->response->setStatusCode(404);
+        }
+
+        $filePath = WRITEPATH . $relativePath;
+
+        if (! is_file($filePath) || ! is_readable($filePath)) {
+            return $this->response->setStatusCode(404);
+        }
+
+        $imageInfo = getimagesize($filePath);
+        $allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
+
+        if (
+            $imageInfo === false ||
+            ! in_array($imageInfo['mime'], $allowedMimeTypes, true)
+        ) {
+            return $this->response->setStatusCode(404);
+        }
+
+        $image = file_get_contents($filePath);
+
+        if ($image === false) {
+            log_message('error', 'Unable to read patient profile picture: {path}', [
+                'path' => $filePath,
+            ]);
+
+            return $this->response->setStatusCode(500);
+        }
+
+        return $this->response
+            ->setContentType($imageInfo['mime'])
+            ->setHeader('Cache-Control', 'private, max-age=3600')
+            ->setBody($image);
+    }
+
+    /**
      * Create a patient profile for an existing user.
      *
      * POST /api/v1/patients
