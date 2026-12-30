@@ -191,6 +191,55 @@ $routes->group('api/v1', [
 
      /*
     |--------------------------------------------------------------------------
+    | Doctor Availability Routes
+    |--------------------------------------------------------------------------
+    */
+
+    $routes->group(
+        'api/v1/doctors/(:num)/availability',
+        [
+            'filter' => 'auth'
+        ],
+        static function ($routes) {
+
+            // Availability settings
+            $routes->put(
+                'settings',
+                'Api\DoctorAvailabilityController::saveSettings/$1'
+            );
+
+            $routes->get(
+                'settings',
+                'Api\DoctorAvailabilityController::getSettings/$1'
+            );
+
+            // Weekly availability
+            $routes->put(
+                'weekly',
+                'Api\DoctorAvailabilityController::replaceWeeklyAvailability/$1'
+            );
+
+            $routes->get(
+                'weekly',
+                'Api\DoctorAvailabilityController::getWeeklyAvailability/$1'
+            );
+
+            // Date-specific exceptions
+            $routes->put(
+                'exceptions/(:segment)',
+                'Api\DoctorAvailabilityController::replaceDateExceptions/$1/$2'
+            );
+
+            $routes->get(
+                'exceptions/(:segment)',
+                'Api\DoctorAvailabilityController::getDateExceptions/$1/$2'
+            );
+        }
+    );
+
+
+     /*
+    |--------------------------------------------------------------------------
     | Appointment Management Routes
     |--------------------------------------------------------------------------
     */
