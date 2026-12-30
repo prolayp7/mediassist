@@ -41,6 +41,8 @@ $routes->group('api/v1', [
 
     $routes->group('auth', static function ($routes) {
 
+        $routes->get('session', 'AuthController::sessionStatus');
+
         // CSRF bootstrap - intentionally unprotected.
         $routes->post(
             'csrf',

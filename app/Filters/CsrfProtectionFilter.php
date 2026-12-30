@@ -4,8 +4,7 @@ namespace App\Filters;
 
 use App\Services\CsrfService;
 use CodeIgniter\Filters\FilterInterface;
-use CodeIgniter\HTTP\RequestInterface;
-use CodeIgniter\HTTP\ResponseInterface;
+use CodeIgniter\HTTP\{RequestInterface,ResponseInterface};
 
 class CsrfProtectionFilter implements FilterInterface
 {
@@ -16,63 +15,48 @@ class CsrfProtectionFilter implements FilterInterface
         $this->csrfService = new CsrfService();
     }
 
-    public function before(
-        RequestInterface $request,
-        $arguments = null
-    ) {
-        /*
-         * Some endpoints, especially browser login, must always
-         * enforce CSRF protection even if an Authorization header
-         * happens to be present.
-         */
+    public function before(RequestInterface $request, $arguments = null)
+    {
+        // Explicitly require CSRF validation for selected routes,
+        // including login and password recovery.
         $csrfRequired = is_array($arguments)
             && in_array('required', $arguments, true);
 
-        /*
-         * External API clients using Bearer authentication do not
-         * rely on automatically attached browser cookies.
-         *
-         * Their actual token validity is checked by AuthenticationFilter.
-         *
-         * Do not apply this exemption to endpoints marked "required".
-         */
-        if (! $csrfRequired && $this->usesBearerAuthentication($request)) {
+        // External Bearer-token API clients do not use cookie authentication.
+        if (!$csrfRequired && $this->usesBearerAuthentication($request)) {
             return null;
         }
 
-        // Validate the request Origin.
-        if (! $this->isAllowedOrigin($request)) {
-            return $this->forbidden();
+        // Validate request origin.
+        $origin = $request->getHeaderLine('Origin');
+
+        if (!$this->isAllowedOrigin($origin)) {
+            return $this->forbidden('Invalid request origin.');
         }
 
-        // Reject cross-site browser requests.
-        $fetchSite = strtolower(
-            $request->getHeaderLine('Sec-Fetch-Site')
-        );
+        // Reject cross-site requests.
+        $fetchSite = strtolower($request->getHeaderLine('Sec-Fetch-Site'));
 
         if ($fetchSite === 'cross-site') {
-            return $this->forbidden();
+            return $this->forbidden('Cross-site requests are not allowed.');
         }
 
-        // Read the CSRF cookie.
-        $cookieToken = $request->getCookie(
-            'mediassist_csrf_token'
-        );
+        // Read CSRF cookie and request header.
+        $cookieToken = $request->getCookie('mediassist_csrf_token');
+        $headerToken = $request->getHeaderLine('X-CSRF-Token');
 
-        // Read the CSRF request header.
-        $headerToken = $request->getHeaderLine(
-            'X-CSRF-Token'
-        );
-
-        // Validate cookie/header equality and token signature.
         if (
-            ! is_string($cookieToken) ||
-            $cookieToken === '' ||
-            $headerToken === '' ||
-            ! hash_equals($cookieToken, $headerToken) ||
-            ! $this->csrfService->validateToken($headerToken)
+            !is_string($cookieToken)
+            || $cookieToken === ''
+            || $headerToken === ''
+            || !hash_equals($cookieToken, $headerToken)
         ) {
-            return $this->forbidden();
+            return $this->forbidden('Invalid or missing CSRF token.');
+        }
+
+        // Validate token signature and expiry.
+        if (!$this->csrfService->validateToken($headerToken)) {
+            return $this->forbidden('CSRF token validation failed.');
         }
 
         return null;
@@ -93,59 +77,41 @@ class CsrfProtectionFilter implements FilterInterface
      * AuthenticationFilter remains responsible for validating
      * the actual JWT.
      */
-    private function usesBearerAuthentication(
-        RequestInterface $request
-    ): bool {
+    private function usesBearerAuthentication(RequestInterface $request): bool
+    {
         $authorizationHeader = trim(
             $request->getHeaderLine('Authorization')
         );
 
-        return preg_match(
-            '/^Bearer\s+\S+$/i',
-            $authorizationHeader
-        ) === 1;
+        return preg_match('/^Bearer\s+\S+$/i', $authorizationHeader) === 1;
     }
 
     /**
      * Validate the request Origin against configured origins.
      */
-    private function isAllowedOrigin(
-        RequestInterface $request
-    ): bool {
-        $origin = rtrim(
-            trim($request->getHeaderLine('Origin')),
-            '/'
-        );
-
-        if ($origin === '') {
-            return false;
-        }
-
-        $configuredOrigins = explode(
-            ',',
-            (string) env('MEDIASSIST_ALLOWED_ORIGINS', '')
-        );
-
+    private function isAllowedOrigin(string $origin): bool
+    {
         $allowedOrigins = array_filter(
             array_map(
-                static fn ($value) => rtrim(trim($value), '/'),
-                $configuredOrigins
+                'trim',
+                explode(',', env('MEDIASSIST_ALLOWED_ORIGINS', ''))
             )
         );
 
-        return in_array($origin, $allowedOrigins, true);
+        return $origin !== ''
+            && in_array($origin, $allowedOrigins, true);
     }
 
     /**
      * Return a standardized CSRF validation error.
      */
-    private function forbidden(): ResponseInterface
+    private function forbidden(string $message): ResponseInterface
     {
         return service('response')
             ->setStatusCode(403)
             ->setJSON([
                 'success' => false,
-                'message' => 'CSRF validation failed.',
+                'message' => $message,
             ]);
     }
 }
