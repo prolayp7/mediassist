@@ -118,4 +118,52 @@ $routes->group('api/v1', [
             ['filter' => 'permission:roles.manage']
         );
     });
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | Doctor Management Routes
+    |--------------------------------------------------------------------------
+    */
+
+    $routes->group('doctors', static function ($routes) {
+
+        // Register doctor
+        $routes->post(
+            '/',
+            'DoctorController::register',
+            ['filter' => ['auth', 'permission:doctors.manage']]
+        );
+
+        // Retrieve doctor profile
+        $routes->get(
+            '(:num)',
+            'DoctorController::show/$1',
+            ['filter' => ['auth', 'permission:doctors.view']]
+        );
+
+        // Update doctor profile
+        $routes->put(
+            '(:num)',
+            'DoctorController::update/$1',
+            ['filter' => ['auth', 'permission:doctors.manage']]
+        );
+
+        // Verify or reject doctor
+        $routes->patch(
+            '(:num)/verification',
+            'DoctorController::verify/$1',
+            ['filter' => ['auth', 'permission:doctors.manage']]
+        );
+
+        // Update doctor specializations
+        $routes->put(
+            '(:num)/specializations',
+            'DoctorController::updateSpecializations/$1',
+            ['filter' => ['auth', 'permission:doctors.manage']]
+        );
+    });
+
+
+    
 });
