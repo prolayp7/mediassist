@@ -182,7 +182,7 @@ class RefreshTokenService
             * Revoke all active descendants in its family.
             */
             if ($token['revoked_at'] !== null) {
-                $this->refreshTokenService->revokeAllForUser($familyId);
+                $this->revokeFamilyWithinTransaction($familyId);
 
                 $this->commitOrFail();
 
@@ -333,7 +333,7 @@ class RefreshTokenService
         try {
             $this->lockTokenFamily($familyId);
 
-            $this->refreshTokenService->revokeAllForUser($familyId);
+            $this->revokeFamilyWithinTransaction($familyId);
 
             $this->commitOrFail();
 

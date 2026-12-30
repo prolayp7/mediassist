@@ -13,7 +13,7 @@ $role = session()->get('role') ?? '';
         <ul class="nav nav-pills flex-column gap-1">
 
             <li class="nav-item">
-                <a href="<?= base_url('dashboard') ?>"
+                <a href="<?= base_url('/') ?>"
                    class="nav-link text-dark">
                     <i class="bi bi-speedometer2 me-2"></i>
                     Dashboard
