@@ -396,21 +396,22 @@ class AppointmentService
             );
         }
 
-        $appointment = $this->appointmentModel->find(
-            $appointmentId
-        );
+        $appointment = $this->appointmentModel->find($appointmentId);
 
-        if ($appointment === null) {
-            throw new RuntimeException(
-                'Appointment not found.'
-            );
+        if (!$appointment) {
+            throw new \DomainException('Appointment not found.');
         }
+
+        $accessContext = $this->assertCanChangeAppointmentStatus(
+            $appointment,
+            $actorUserId,
+            $newStatus
+        );
 
         $currentStatus = $appointment['status'];
 
         $this->assertStatusTransition(
             $appointment,
-            $actorUserId,
             $currentStatus,
             $newStatus
         );
@@ -433,6 +434,30 @@ class AppointmentService
 
         if ($newStatus === AppointmentModel::STATUS_COMPLETED) {
             $updates['completed_at'] = $now;
+        }
+
+        // Cancellation reason validation.
+        if ($reason !== null) {
+            $reason = trim($reason);
+
+            if (mb_strlen($reason) > 500) {
+                throw new InvalidArgumentException(
+                    'Cancellation reason cannot exceed 500 characters.'
+                );
+            }
+
+            if ($reason === '') {
+                $reason = null;
+            }
+        }
+
+        if (
+            $newStatus !== AppointmentModel::STATUS_CANCELLED
+            && $reason !== null
+        ) {
+            throw new InvalidArgumentException(
+                'A reason can only be provided when cancelling an appointment.'
+            );
         }
 
         $this->db->transBegin();
@@ -458,11 +483,21 @@ class AppointmentService
 
             $this->commitOrFail();
 
-            $updated = $this->appointmentModel->find(
-                $appointmentId
-            );
+            $updatedAppointmentDetails =
+                $this->appointmentModel->findWithDetails(
+                    $appointmentId
+                );
 
-            return $this->formatAppointmentResponse($updated);
+            if ($updatedAppointmentDetails === null) {
+                throw new RuntimeException(
+                    'Updated appointment details could not be retrieved.'
+                );
+            }
+
+            return $this->formatAuthorizedAppointmentResponse(
+                $updatedAppointmentDetails,
+                $accessContext
+            );
 
         } catch (Throwable $e) {
             $this->db->transRollback();
@@ -480,6 +515,12 @@ class AppointmentService
         int $limit = 20,
         int $offset = 0
     ): array {
+        if ($actorUserId <= 0) {
+            throw new InvalidArgumentException(
+                'A valid authenticated user ID is required.'
+            );
+        }
+
         if (!$this->authorizationService->hasRole(
             $actorUserId,
             'patient'
@@ -525,6 +566,12 @@ class AppointmentService
         int $limit = 20,
         int $offset = 0
     ): array {
+        if ($actorUserId <= 0) {
+            throw new InvalidArgumentException(
+                'A valid authenticated user ID is required.'
+            );
+        }
+
         if (!$this->authorizationService->hasRole(
             $actorUserId,
             'doctor'
@@ -562,11 +609,13 @@ class AppointmentService
     }
 
     /**
-     * Validate appointment status transitions and actor permissions.
+     * Validate whether an appointment status transition is allowed.
+     *
+     * Authorization and ownership are handled separately by
+     * assertCanChangeAppointmentStatus().
      */
     private function assertStatusTransition(
         array $appointment,
-        int $actorUserId,
         string $currentStatus,
         string $newStatus
     ): void {
@@ -590,90 +639,13 @@ class AppointmentService
             ],
         ];
 
-        if (
-            !in_array(
-                $newStatus,
-                $transitions[$currentStatus] ?? [],
-                true
-            )
-        ) {
+        if (!in_array(
+            $newStatus,
+            $transitions[$currentStatus] ?? [],
+            true
+        )) {
             throw new DomainException(
                 'This appointment status transition is not permitted.'
-            );
-        }
-
-        // Patient can cancel only their own appointment.
-        if ($newStatus === AppointmentModel::STATUS_CANCELLED) {
-            if ($this->authorizationService->hasRole(
-                $actorUserId,
-                'patient'
-            )) {
-                $patient = $this->patientProfileModel
-                    ->findByUserId($actorUserId);
-
-                if (
-                    $patient === null
-                    || (int) $patient['id']
-                        !== (int) $appointment['patient_profile_id']
-                ) {
-                    throw new DomainException(
-                        'You cannot cancel another patient appointment.'
-                    );
-                }
-
-                if (!$this->authorizationService->hasPermission(
-                    $actorUserId,
-                    'appointments.cancel'
-                )) {
-                    throw new DomainException(
-                        'You do not have permission to cancel appointments.'
-                    );
-                }
-
-                return;
-            }
-        }
-
-        // Doctor can manage only their own appointments.
-        if ($this->authorizationService->hasRole(
-            $actorUserId,
-            'doctor'
-        )) {
-            $doctor = $this->doctorProfileModel
-                ->findByUserId($actorUserId);
-
-            if (
-                $doctor === null
-                || (int) $doctor['id']
-                    !== (int) $appointment['doctor_profile_id']
-            ) {
-                throw new DomainException(
-                    'You cannot manage another doctor\'s appointment.'
-                );
-            }
-
-            if (!in_array($newStatus, [
-                AppointmentModel::STATUS_CONFIRMED,
-                AppointmentModel::STATUS_REJECTED,
-                AppointmentModel::STATUS_COMPLETED,
-                AppointmentModel::STATUS_NO_SHOW,
-                AppointmentModel::STATUS_CANCELLED,
-            ], true)) {
-                throw new DomainException(
-                    'Doctor is not permitted to perform this action.'
-                );
-            }
-
-            return;
-        }
-
-        // Administrators require explicit update permission.
-        if (!$this->authorizationService->hasPermission(
-            $actorUserId,
-            'appointments.update'
-        )) {
-            throw new DomainException(
-                'You do not have permission to manage appointments.'
             );
         }
     }
@@ -765,7 +737,10 @@ class AppointmentService
     }
 
     /**
-     * Return approved appointment fields only.
+     * Return safe appointment fields for create and list responses.
+     *
+     * These responses are used for authenticated patient operations.
+     * Internal profile IDs and security-sensitive fields are excluded.
      */
     private function formatAppointmentResponse(
         array $appointment
@@ -773,8 +748,6 @@ class AppointmentService
         $allowedFields = [
             'id',
             'appointment_number',
-            'patient_profile_id',
-            'doctor_profile_id',
             'scheduled_start_at',
             'scheduled_end_at',
             'timezone',
@@ -838,5 +811,256 @@ class AppointmentService
                 'Unable to commit appointment transaction.'
             );
         }
+    }
+
+    /**
+     * Authorize appointment viewing.
+     */
+    private function assertCanViewAppointment(
+        array $appointment,
+        int $actorUserId
+    ): string {
+        if ($actorUserId <= 0) {
+            throw new \DomainException('Authentication required.');
+        }
+
+        // Patient ownership
+        if ($this->authorizationService->hasRole($actorUserId, 'patient')) {
+            $patientProfile = $this->patientProfileModel
+                ->findByUserId($actorUserId);
+
+            if (
+                !$patientProfile
+                || (int) $patientProfile['user_id'] !== $actorUserId
+                || (int) $patientProfile['id'] !==
+                    (int) $appointment['patient_profile_id']
+            ) {
+                throw new DomainException(
+                    'You are not authorized to view this appointment.'
+                );
+            }
+
+            return 'patient';
+        }
+
+        // Doctor ownership
+        if ($this->authorizationService->hasRole($actorUserId, 'doctor')) {
+            $doctorProfile = $this->doctorProfileModel
+                ->findByUserId($actorUserId);
+
+            if (
+                !$doctorProfile ||
+                (int) $doctorProfile['id'] !==
+                    (int) $appointment['doctor_profile_id']
+            ) {
+                throw new \DomainException(
+                    'You are not authorized to view this appointment.'
+                );
+            }
+
+            return 'doctor';
+        }
+
+        // Administrative access
+        if (
+            $this->authorizationService->hasPermission(
+                $actorUserId,
+                'appointments.view'
+            )
+        ) {
+            return 'admin';
+        }
+
+        throw new \DomainException(
+            'You are not authorized to view this appointment.'
+        );
+    }
+
+    /**
+     * Authorize appointment status changes
+     */
+    private function assertCanChangeAppointmentStatus(
+        array $appointment,
+        int $actorUserId,
+        string $newStatus
+    ): string {
+        if ($actorUserId <= 0) {
+            throw new \DomainException('Authentication required.');
+        }
+
+        // Patient can only cancel their own appointment.
+        if ($this->authorizationService->hasRole($actorUserId, 'patient')) {
+            $patientProfile = $this->patientProfileModel
+                ->findByUserId($actorUserId);
+
+            if (
+                !$patientProfile ||
+                (int) $patientProfile['id'] !==
+                    (int) $appointment['patient_profile_id']
+            ) {
+                throw new \DomainException(
+                    'You are not authorized to modify this appointment.'
+                );
+            }
+
+            if ($newStatus !== AppointmentModel::STATUS_CANCELLED) {
+                throw new \DomainException(
+                    'Patients can only cancel their own appointments.'
+                );
+            }
+
+            if (
+                !$this->authorizationService->hasPermission(
+                    $actorUserId,
+                    'appointments.cancel'
+                )
+            ) {
+                throw new \DomainException(
+                    'You do not have permission to cancel appointments.'
+                );
+            }
+
+            return 'patient';
+        }
+
+        // Doctor can only manage their own appointments.
+        if ($this->authorizationService->hasRole($actorUserId, 'doctor')) {
+            $doctorProfile = $this->doctorProfileModel
+                ->findByUserId($actorUserId);
+
+            if (
+                !$doctorProfile ||
+                (int) $doctorProfile['id'] !==
+                    (int) $appointment['doctor_profile_id']
+            ) {
+                throw new \DomainException(
+                    'You are not authorized to modify this appointment.'
+                );
+            }
+
+            return 'doctor';
+        }
+
+        // Administrative access
+        if (
+            $this->authorizationService->hasPermission(
+                $actorUserId,
+                'appointments.update'
+            )
+        ) {
+            return 'admin';
+        }
+
+        throw new \DomainException(
+            'You are not authorized to modify this appointment.'
+        );
+    }
+
+
+    /**
+     * Add an authorized appointment detail.
+     * existing AppointmentModel::findWithDetails() joins patient and doctor user information
+     * That method should never be used to return appointment details before ownership has been verified.
+     */
+    public function getAppointmentById(
+        int $appointmentId,
+        int $actorUserId
+    ): array {
+        if ($appointmentId <= 0 || $actorUserId <= 0) {
+            throw new \InvalidArgumentException(
+                'Invalid appointment or user ID.'
+            );
+        }
+
+        $appointment = $this->appointmentModel->find($appointmentId);
+
+        if (!$appointment) {
+            throw new \DomainException('Appointment not found.');
+        }
+
+        $accessContext = $this->assertCanViewAppointment(
+            $appointment,
+            $actorUserId
+        );
+
+        $details = $this->appointmentModel->findWithDetails(
+            $appointmentId
+        );
+
+        if (!$details) {
+            throw new \DomainException('Appointment not found.');
+        }
+
+        return $this->formatAuthorizedAppointmentResponse(
+            $details,
+            $accessContext
+        );
+    }
+
+    /**
+     * Create role-specific response formatting
+     */
+    private function formatAuthorizedAppointmentResponse(
+        array $appointment,
+        string $accessContext
+    ): array {
+        $response = [
+            'id' => (int) $appointment['id'],
+            'appointment_number' => $appointment['appointment_number'],
+            'scheduled_start_at' => $appointment['scheduled_start_at'],
+            'scheduled_end_at' => $appointment['scheduled_end_at'],
+            'timezone' => $appointment['timezone'],
+            'status' => $appointment['status'],
+            'consultation_mode' => $appointment['consultation_mode'],
+            'consultation_fee' => $appointment['consultation_fee'],
+            'created_at' => $appointment['created_at'],
+            'updated_at' => $appointment['updated_at'],
+        ];
+
+        if ($accessContext === 'patient') {
+            $response['doctor'] = [
+                'name' => $appointment['doctor_name'],
+                'qualification' => $appointment['doctor_qualification'],
+            ];
+
+            $response['reason_for_visit'] =
+                $appointment['reason_for_visit'];
+
+            $response['cancellation_reason'] =
+                $appointment['cancellation_reason'];
+        }
+
+        if ($accessContext === 'doctor') {
+            $response['patient'] = [
+                'name' => $appointment['patient_name'],
+            ];
+
+            $response['reason_for_visit'] =
+                $appointment['reason_for_visit'];
+
+            $response['cancellation_reason'] =
+                $appointment['cancellation_reason'];
+        }
+
+        if ($accessContext === 'admin') {
+            $response['patient'] = [
+                'name' => $appointment['patient_name'],
+                'email' => $appointment['patient_email'],
+            ];
+
+            $response['doctor'] = [
+                'name' => $appointment['doctor_name'],
+                'email' => $appointment['doctor_email'],
+                'qualification' => $appointment['doctor_qualification'],
+            ];
+
+            $response['reason_for_visit'] =
+                $appointment['reason_for_visit'];
+
+            $response['cancellation_reason'] =
+                $appointment['cancellation_reason'];
+        }
+
+        return $response;
     }
 }

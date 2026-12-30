@@ -217,6 +217,13 @@ $routes->group('api/v1', [
             ['filter' => 'auth']
         );
 
+        // Appointment details endpoint.
+        $routes->get(
+            'appointments/(:num)',
+            'AppointmentController::show/$1',
+            ['filter' => 'auth']
+        );
+
         // Appointment status management.
         $routes->patch(
             '(:num)/status',

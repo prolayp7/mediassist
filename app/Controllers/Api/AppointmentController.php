@@ -53,7 +53,7 @@ class AppointmentController extends BaseController
             return $this->errorResponse($e->getMessage(), 422);
 
         } catch (DomainException $e) {
-            return $this->errorResponse($e->getMessage(), 403);
+            return $this->handleDomainException($e);
 
         } catch (RuntimeException $e) {
             return $this->handleRuntimeException($e);
@@ -67,6 +67,55 @@ class AppointmentController extends BaseController
 
             return $this->errorResponse(
                 'Unable to create appointment.',
+                500
+            );
+        }
+    }
+
+    /**
+     * GET /api/v1/appointments/{id}
+     *
+     * Retrieve an appointment after authorization.
+     */
+    public function show(int $id): ResponseInterface
+    {
+        try {
+            $appointment = $this->appointmentService
+                ->getAppointmentById(
+                    $id,
+                    $this->getActorUserId()
+                );
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Appointment retrieved successfully.',
+                'data' => $appointment,
+            ]);
+
+        } catch (InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+
+        } catch (DomainException $e) {
+            // Avoid exposing whether another user's appointment exists.
+            $statusCode = str_contains(
+                strtolower($e->getMessage()),
+                'not found'
+            ) ? 404 : 403;
+
+            return $this->handleDomainException($e);
+
+        } catch (RuntimeException $e) {
+            return $this->handleRuntimeException($e);
+
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[AppointmentController::show] {message}',
+                ['message' => $e->getMessage()]
+            );
+
+            return $this->errorResponse(
+                'Unable to retrieve appointment.',
                 500
             );
         }
@@ -110,7 +159,7 @@ class AppointmentController extends BaseController
             return $this->errorResponse($e->getMessage(), 422);
 
         } catch (DomainException $e) {
-            return $this->errorResponse($e->getMessage(), 403);
+            return $this->handleDomainException($e);
 
         } catch (RuntimeException $e) {
             return $this->handleRuntimeException($e);
@@ -167,7 +216,7 @@ class AppointmentController extends BaseController
             return $this->errorResponse($e->getMessage(), 422);
 
         } catch (DomainException $e) {
-            return $this->errorResponse($e->getMessage(), 403);
+            return $this->handleDomainException($e);
 
         } catch (RuntimeException $e) {
             return $this->handleRuntimeException($e);
@@ -261,7 +310,7 @@ class AppointmentController extends BaseController
             return $this->errorResponse($e->getMessage(), 422);
 
         } catch (DomainException $e) {
-            return $this->errorResponse($e->getMessage(), 403);
+            return $this->handleDomainException($e);
 
         } catch (RuntimeException $e) {
             return $this->handleRuntimeException($e);
@@ -379,5 +428,27 @@ class AppointmentController extends BaseController
                 'message' => $message,
                 'data' => null,
             ]);
+    }
+
+
+    /**
+     * Handle domain exceptions consistently.
+     */
+    private function handleDomainException(
+        DomainException $e
+    ): ResponseInterface {
+        $message = strtolower($e->getMessage());
+
+        if (str_contains($message, 'not found')) {
+            return $this->errorResponse(
+                $e->getMessage(),
+                404
+            );
+        }
+
+        return $this->errorResponse(
+            $e->getMessage(),
+            403
+        );
     }
 }
