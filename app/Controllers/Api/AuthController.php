@@ -41,6 +41,33 @@ class AuthController extends BaseController
         $this->auditLogService = new AuditLogService();
     }
 
+    public function checkEmailAvailability(): ResponseInterface
+    {
+        $ipAddress = (string) $this->request->getIPAddress();
+
+        if ($this->isRateLimited('email_availability:' . $ipAddress, 60, 900)) {
+            return $this->rateLimitResponse();
+        }
+
+        $email = $this->request->getGet('email');
+
+        if (! is_string($email)) {
+            return $this->response->setJSON(false);
+        }
+
+        $email = strtolower(trim($email));
+
+        if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return $this->response->setJSON(false);
+        }
+
+        $userModel = new UserModel();
+
+        return $this->response->setJSON(
+            $userModel->findByEmail($email) === null
+        );
+    }
+
     public function register()
     {
         $db = \Config\Database::connect();
@@ -77,8 +104,18 @@ class AuthController extends BaseController
             $errors['address'] = 'Address is required.';
         }
 
-        if (strlen($password) < 12 || strlen($password) > 72) {
-            $errors['password'] = 'Password must contain between 12 and 72 characters.';
+        $passwordHasStrength =
+            preg_match('/[a-z]/', $password) === 1 &&
+            preg_match('/[A-Z]/', $password) === 1 &&
+            preg_match('/\d/', $password) === 1 &&
+            preg_match('/[^A-Za-z0-9\s]/', $password) === 1;
+
+        if (
+            strlen($password) < 12 ||
+            strlen($password) > 72 ||
+            ! $passwordHasStrength
+        ) {
+            $errors['password'] = 'Password must be 12-72 bytes and include an uppercase letter, a lowercase letter, a number, and a symbol.';
         }
 
         if ($password !== $confirmPassword) {

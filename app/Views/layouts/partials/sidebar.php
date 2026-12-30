@@ -109,10 +109,10 @@ $currentPath = trim(service('request')->getUri()->getPath(), '/');
             </li>
 
             <li class="nav-item">
-                <a href="<?= base_url('admin/users') ?>"
+                <a href="<?= base_url('admin/patients') ?>"
                    class="nav-link <?= str_starts_with($currentPath, 'admin/users') ? 'active' : '' ?>">
                     <i class="bi bi-people me-2"></i>
-                    User Management
+                    Patients
                 </a>
             </li>
 
@@ -120,7 +120,7 @@ $currentPath = trim(service('request')->getUri()->getPath(), '/');
                 <a href="<?= base_url('admin/doctors') ?>"
                    class="nav-link <?= str_starts_with($currentPath, 'admin/doctors') ? 'active' : '' ?>">
                     <i class="bi bi-person-badge me-2"></i>
-                    Doctor Management
+                    Doctors
                 </a>
             </li>
 

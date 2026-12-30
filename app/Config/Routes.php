@@ -55,6 +55,11 @@ $routes->group('api/v1', [
             'AuthController::csrf'
         );
 
+        $routes->get(
+            'email-availability',
+            'AuthController::checkEmailAvailability'
+        );
+
         $routes->post('register', 'AuthController::register', [
             'filter' => 'csrf-protection:required',
         ]);

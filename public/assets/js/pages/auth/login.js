@@ -56,85 +56,123 @@
                 );
             });
 
-        $('#loginForm').on('submit', async function (event) {
-            event.preventDefault();
+        let isSubmitting = false;
 
-            const email = $('#email').val().trim();
-            const password = $('#password').val();
+        $('#loginForm').validate({
+            rules: {
+                email: {
+                    required: true,
+                    email: true
+                },
+                password: {
+                    required: true
+                }
+            },
+            messages: {
+                email: {
+                    required: 'Please enter your email address.',
+                    email: 'Please enter a valid email address.'
+                },
+                password: {
+                    required: 'Please enter your password.'
+                }
+            },
+            errorElement: 'div',
+            errorClass: 'invalid-feedback',
+            highlight: function (element) {
+                $(element).addClass('is-invalid');
+            },
+            unhighlight: function (element) {
+                $(element).removeClass('is-invalid');
+            },
+            errorPlacement: function (error, element) {
+                error.insertAfter(element);
+            },
+            submitHandler: function (form, event) {
+                event.preventDefault();
 
-            $('#loginAlert').empty();
-
-            if (!email || !password) {
-                showLoginAlert('Please enter your email and password.');
-                return;
-            }
-
-            if (!MediAssistAPI.csrfToken) {
-                showLoginAlert(
-                    'Security token is unavailable. Please refresh the page.'
-                );
-                return;
-            }
-
-            $loginButton
-                .prop('disabled', true)
-                .text('Signing in...');
-
-            try {
-                const response = await MediAssistAPI.request(
-                    '/auth/login',
-                    {
-                        method: 'POST',
-                        headers: {
-                            'X-Auth-Mode': 'cookie'
-                        },
-                        body: JSON.stringify({
-                            email: email,
-                            password: password
-                        })
-                    }
-                );
-
-                if (!response.success) {
-                    showLoginAlert(response.message || 'Login failed.');
-                    return;
+                if (isSubmitting) {
+                    return false;
                 }
 
-                window.location.replace('/');
+                const email = $('#email').val().trim();
+                const password = $('#password').val();
 
-            } catch (error) {
-                switch (error.status) {
-                    case 401:
-                        showLoginAlert('Invalid email or password.');
-                        break;
+                $('#loginAlert').empty();
 
-                    case 403:
-                        showLoginAlert(
-                            error.message || 'Security validation failed.'
-                        );
-                        break;
-
-                    case 422:
-                        showLoginAlert(
-                            error.message || 'Please check your input.'
-                        );
-                        break;
-
-                    case 429:
-                        showLoginAlert(
-                            error.message || 'Too many attempts. Please try again later.'
-                        );
-                        break;
-
-                    default:
-                        showLoginAlert(
-                            error.message || 'Unable to sign in. Please try again.'
-                        );
+                if (!MediAssistAPI.csrfToken) {
+                    showLoginAlert(
+                        'Security token is unavailable. Please refresh the page.'
+                    );
+                    return false;
                 }
-            } finally {
+
+                isSubmitting = true;
                 $loginButton
-                    .prop('disabled', false)
-                    .text('Sign In');
+                    .prop('disabled', true)
+                    .text('Signing in...');
+
+                (async function () {
+                    try {
+                        const response = await MediAssistAPI.request(
+                            '/auth/login',
+                            {
+                                method: 'POST',
+                                headers: {
+                                    'X-Auth-Mode': 'cookie'
+                                },
+                                body: JSON.stringify({
+                                    email: email,
+                                    password: password
+                                })
+                            }
+                        );
+
+                        if (!response.success) {
+                            showLoginAlert(response.message || 'Login failed.');
+                            return;
+                        }
+
+                        window.location.replace('/');
+
+                    } catch (error) {
+                        switch (error.status) {
+                            case 401:
+                                showLoginAlert('Invalid email or password.');
+                                break;
+
+                            case 403:
+                                showLoginAlert(
+                                    error.message || 'Security validation failed.'
+                                );
+                                break;
+
+                            case 422:
+                                showLoginAlert(
+                                    error.message || 'Please check your input.'
+                                );
+                                break;
+
+                            case 429:
+                                showLoginAlert(
+                                    error.message || 'Too many attempts. Please try again later.'
+                                );
+                                break;
+
+                            default:
+                                showLoginAlert(
+                                    error.message || 'Unable to sign in. Please try again.'
+                                );
+                        }
+                    } finally {
+                        isSubmitting = false;
+                        $loginButton
+                            .prop('disabled', false)
+                            .text('Sign In');
+                    }
+                })();
+
+                return false;
             }
         });
     }

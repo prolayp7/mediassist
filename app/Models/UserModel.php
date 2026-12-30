@@ -13,19 +13,22 @@ class UserModel extends Model
     protected $protectFields    = true;
 
     protected $allowedFields = [
-        'name',
-        'email',
-        'password_hash',
-        'token_version',
-        'phone',
-        'status',
-        'email_verified_at',
+        'user_id',
+        'date_of_birth',
+        'gender',
+        'address',
+        'profile_picture',
+        'emergency_contact_name',
+        'emergency_contact_phone',
     ];
 
     protected $useTimestamps = true;
     protected $dateFormat    = 'datetime';
     protected $createdField  = 'created_at';
     protected $updatedField  = 'updated_at';
+
+    protected $useSoftDeletes = true;
+    protected $deletedField   = 'deleted_at';
 
     /**
      * Find user using email address.

@@ -4,6 +4,8 @@
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
+<script src="https://cdn.jsdelivr.net/npm/jquery-validation@1.23.0/dist/jquery.validate.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jquery-validation@1.23.0/dist/additional-methods.min.js"></script>
 <script src="<?= base_url('assets/js/core/api.js') ?>"></script>
 <script src="<?= base_url('assets/js/core/app.js') ?>"></script>
 
