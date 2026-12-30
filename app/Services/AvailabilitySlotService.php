@@ -6,9 +6,13 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
 use InvalidArgumentException;
+use App\Models\AppointmentModel;
 
 class AvailabilitySlotService
 {
+
+    private ?AppointmentModel $appointmentModel = null;
+
     /**
      * Create and validate an IANA timezone.
      */
@@ -583,5 +587,177 @@ class AvailabilitySlotService
         }
 
         return $this->normalizeIntervals($intervals);
+    }
+
+
+
+    /**
+     * Retrieve blocking appointments that may affect a doctor's local date.
+     *
+     * Appointment timestamps are stored in UTC.
+     * The query range is expanded by the buffer duration.
+     */
+    public function getAppointmentsForLocalDate(
+        int $doctorProfileId,
+        string $date,
+        DateTimeZone $timezone,
+        int $bufferMinutes
+    ): array {
+        if ($doctorProfileId <= 0) {
+            throw new InvalidArgumentException(
+                'Invalid doctor profile ID.'
+            );
+        }
+
+        if ($bufferMinutes < 0 || $bufferMinutes > 1440) {
+            throw new InvalidArgumentException(
+                'Invalid appointment buffer duration.'
+            );
+        }
+
+        $localStart = $this->validateLocalDate(
+            $date,
+            $timezone
+        );
+
+        $localEnd = $localStart->modify('+1 day');
+
+        $utcTimezone = new DateTimeZone('UTC');
+
+        // Convert local calendar-day boundaries to UTC.
+        $utcStart = $localStart->setTimezone($utcTimezone);
+
+        $utcEnd = $localEnd->setTimezone($utcTimezone);
+
+        // Expand the query range to include appointments
+        // that may conflict through buffer time.
+        $queryStart = $utcStart->modify(
+            "-{$bufferMinutes} minutes"
+        );
+
+        $queryEnd = $utcEnd->modify(
+            "+{$bufferMinutes} minutes"
+        );
+
+        if ($this->appointmentModel === null) {
+            $this->appointmentModel = new AppointmentModel();
+        }
+
+        return $this->appointmentModel
+            ->findDoctorOverlappingAppointments(
+                $doctorProfileId,
+                $queryStart->format('Y-m-d H:i:s'),
+                $queryEnd->format('Y-m-d H:i:s')
+            );
+    }
+
+
+    /**
+     * Determine whether a candidate appointment conflicts
+     * with existing appointments, including buffer time.
+     *
+     * Candidate timestamps and database appointment timestamps
+     * must both represent UTC.
+     */
+    public function hasAppointmentConflict(
+        DateTimeInterface $candidateStartUtc,
+        DateTimeInterface $candidateEndUtc,
+        array $appointments,
+        int $bufferMinutes
+    ): bool {
+        if ($bufferMinutes < 0 || $bufferMinutes > 1440) {
+            throw new InvalidArgumentException(
+                'Invalid appointment buffer duration.'
+            );
+        }
+
+        $candidateStart = DateTimeImmutable::createFromInterface(
+            $candidateStartUtc
+        )->setTimezone(new DateTimeZone('UTC'));
+
+        $candidateEnd = DateTimeImmutable::createFromInterface(
+            $candidateEndUtc
+        )->setTimezone(new DateTimeZone('UTC'));
+
+        if ($candidateStart >= $candidateEnd) {
+            throw new InvalidArgumentException(
+                'Candidate appointment start must be earlier than end.'
+            );
+        }
+
+        foreach ($appointments as $appointment) {
+            if (
+                !is_array($appointment)
+                || !isset(
+                    $appointment['scheduled_start_at'],
+                    $appointment['scheduled_end_at']
+                )
+            ) {
+                throw new InvalidArgumentException(
+                    'Invalid appointment record.'
+                );
+            }
+
+            $appointmentStart = $this->parseDatabaseUtcDateTime(
+                $appointment['scheduled_start_at']
+            );
+
+            $appointmentEnd = $this->parseDatabaseUtcDateTime(
+                $appointment['scheduled_end_at']
+            );
+
+            if ($appointmentStart >= $appointmentEnd) {
+                throw new InvalidArgumentException(
+                    'Existing appointment has an invalid time range.'
+                );
+            }
+
+            // Apply buffer before and after the existing appointment.
+            $blockedStart = $appointmentStart->modify(
+                "-{$bufferMinutes} minutes"
+            );
+
+            $blockedEnd = $appointmentEnd->modify(
+                "+{$bufferMinutes} minutes"
+            );
+
+            // Standard interval-overlap condition.
+            if (
+                $candidateStart < $blockedEnd
+                && $candidateEnd > $blockedStart
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+
+    /**
+     * Check whether a candidate slot is available
+     * against existing doctor appointments.
+     */
+    public function isAppointmentSlotAvailable(
+        int $doctorProfileId,
+        string $date,
+        DateTimeZone $timezone,
+        DateTimeInterface $candidateStartUtc,
+        DateTimeInterface $candidateEndUtc,
+        int $bufferMinutes
+    ): bool {
+        $appointments = $this->getAppointmentsForLocalDate(
+            $doctorProfileId,
+            $date,
+            $timezone,
+            $bufferMinutes
+        );
+
+        return !$this->hasAppointmentConflict(
+            $candidateStartUtc,
+            $candidateEndUtc,
+            $appointments,
+            $bufferMinutes
+        );
     }
 }
