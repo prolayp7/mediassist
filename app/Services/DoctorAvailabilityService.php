@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\{DoctorAvailabilitySettingModel,DoctorWeeklyAvailabilityModel,DoctorAvailabilityExceptionModel,DoctorProfileModel};
-use App\Services\AuthorizationService;
+use App\Services\{AuthorizationService,AuditLogService};
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use DateTimeImmutable;
@@ -22,6 +22,7 @@ class DoctorAvailabilityService
     private DoctorAvailabilityExceptionModel $exceptionModel;
     private DoctorProfileModel $doctorProfileModel;
     private AuthorizationService $authorizationService;
+    private AuditLogService $auditLogService;
 
     public function __construct(
         ?BaseConnection $db = null,
@@ -29,7 +30,8 @@ class DoctorAvailabilityService
         ?DoctorWeeklyAvailabilityModel $weeklyModel = null,
         ?DoctorAvailabilityExceptionModel $exceptionModel = null,
         ?DoctorProfileModel $doctorProfileModel = null,
-        ?AuthorizationService $authorizationService = null
+        ?AuthorizationService $authorizationService = null,
+        ?AuditLogService $auditLogService = null
     ) {
         $this->db = $db ?? Database::connect();
 
@@ -47,6 +49,9 @@ class DoctorAvailabilityService
 
         $this->authorizationService =
             $authorizationService ?? new AuthorizationService();
+
+        $this->auditLogService = 
+        $auditLogService ?? new AuditLogService(null, $this->db);
     }
 
     /**
@@ -260,11 +265,25 @@ class DoctorAvailabilityService
 
         $this->executeAvailabilityTransaction(
             $doctorProfileId,
-            function () use ($doctorProfileId, $settings): void {
+            function () use (
+                $doctorProfileId,
+                $actorUserId,
+                $settings
+            ): void {
                 $existing = $this->settingModel
                     ->findByDoctorProfileId($doctorProfileId);
 
+                $oldValues = [];
+
                 if ($existing !== null) {
+                    $oldValues = [
+                        'timezone' => $existing['timezone'],
+                        'appointment_duration_minutes' =>
+                            (int) $existing['appointment_duration_minutes'],
+                        'buffer_minutes' => (int) $existing['buffer_minutes'],
+                        'is_active' => (int) $existing['is_active'],
+                    ];
+
                     if (
                         $this->settingModel->update(
                             $existing['id'],
@@ -275,15 +294,34 @@ class DoctorAvailabilityService
                             'Unable to update doctor availability settings.'
                         );
                     }
-
-                    return;
+                } else {
+                    if ($this->settingModel->insert($settings) === false) {
+                        throw new RuntimeException(
+                            'Unable to create doctor availability settings.'
+                        );
+                    }
                 }
 
-                if ($this->settingModel->insert($settings) === false) {
-                    throw new RuntimeException(
-                        'Unable to create doctor availability settings.'
-                    );
-                }
+                $newValues = [
+                    'timezone' => $settings['timezone'],
+                    'appointment_duration_minutes' =>
+                        $settings['appointment_duration_minutes'],
+                    'buffer_minutes' => $settings['buffer_minutes'],
+                    'is_active' => $settings['is_active'],
+                ];
+
+                // Audit must be written before the transaction commits.
+                $this->auditLogService->record(
+                    $actorUserId,
+                    'doctor_availability.settings_updated',
+                    'doctor_availability_settings',
+                    $doctorProfileId,
+                    $oldValues,
+                    $newValues,
+                    [
+                        'operation' => $existing !== null ? 'update' : 'create',
+                    ]
+                );
             }
         );
 
@@ -471,15 +509,35 @@ class DoctorAvailabilityService
             $doctorProfileId,
             function () use (
                 $doctorProfileId,
+                $actorUserId,
                 $validatedPeriods
             ): void {
-                // Prevent conflicts with existing additional-opening exceptions.
+                // Capture the previous schedule before deleting it.
+                $existingPeriods = $this->weeklyModel
+                    ->where('doctor_profile_id', $doctorProfileId)
+                    ->findAll();
+
+                $auditFields = [
+                    'day_of_week',
+                    'start_time',
+                    'end_time',
+                    'effective_from',
+                    'effective_until',
+                    'is_active',
+                ];
+
+                $oldValues = $this->prepareAvailabilityAuditSnapshot(
+                    $existingPeriods,
+                    $auditFields
+                );
+
+                // Validate against existing additional-opening exceptions.
                 $this->assertWeeklyPeriodsDoNotOverlapOpenExceptions(
                     $doctorProfileId,
                     $validatedPeriods
                 );
 
-                // Remove existing weekly availability.
+                // Delete existing weekly periods.
                 if (
                     $this->weeklyModel
                         ->where('doctor_profile_id', $doctorProfileId)
@@ -490,7 +548,7 @@ class DoctorAvailabilityService
                     );
                 }
 
-                // Insert the replacement weekly periods.
+                // Insert replacement periods.
                 foreach ($validatedPeriods as $period) {
                     $period['doctor_profile_id'] = $doctorProfileId;
 
@@ -500,6 +558,25 @@ class DoctorAvailabilityService
                         );
                     }
                 }
+
+                $newValues = $this->prepareAvailabilityAuditSnapshot(
+                    $validatedPeriods,
+                    $auditFields
+                );
+
+                // Record the entire schedule replacement as one audit event.
+                $this->auditLogService->record(
+                    $actorUserId,
+                    'doctor_availability.weekly_replaced',
+                    'doctor_weekly_availability',
+                    $doctorProfileId,
+                    $oldValues,
+                    $newValues,
+                    [
+                        'old_period_count' => count($oldValues),
+                        'new_period_count' => count($newValues),
+                    ]
+                );
             }
         );
 
@@ -808,20 +885,40 @@ class DoctorAvailabilityService
             $doctorProfileId,
             function () use (
                 $doctorProfileId,
+                $actorUserId,
                 $exceptionDate,
                 $validated
             ): void {
-                // Ensure exceptions do not overlap each other.
+                // Validate that exceptions do not overlap each other.
                 $this->assertNoExceptionOverlaps($validated);
 
-                // Ensure additional openings do not overlap
-                // the doctor's existing weekly availability.
+                // Validate additional openings against weekly availability.
                 $this->assertOpenExceptionsDoNotOverlapWeekly(
                     $doctorProfileId,
                     $validated
                 );
 
-                // Remove existing exceptions for this doctor and date.
+                // Capture existing exceptions before replacement.
+                $existingExceptions = $this->exceptionModel
+                    ->findByDoctorAndDate(
+                        $doctorProfileId,
+                        $exceptionDate
+                    );
+
+                $auditFields = [
+                    'exception_date',
+                    'exception_type',
+                    'start_time',
+                    'end_time',
+                    'reason',
+                ];
+
+                $oldValues = $this->prepareAvailabilityAuditSnapshot(
+                    $existingExceptions,
+                    $auditFields
+                );
+
+                // Delete existing exceptions for this date.
                 $deleted = $this->exceptionModel
                     ->where('doctor_profile_id', $doctorProfileId)
                     ->where('exception_date', $exceptionDate)
@@ -843,6 +940,26 @@ class DoctorAvailabilityService
                         );
                     }
                 }
+
+                $newValues = $this->prepareAvailabilityAuditSnapshot(
+                    $validated,
+                    $auditFields
+                );
+
+                // Record the replacement before transaction commit.
+                $this->auditLogService->record(
+                    $actorUserId,
+                    'doctor_availability.exceptions_replaced',
+                    'doctor_availability_exceptions',
+                    $doctorProfileId,
+                    $oldValues,
+                    $newValues,
+                    [
+                        'exception_date' => $exceptionDate,
+                        'old_exception_count' => count($oldValues),
+                        'new_exception_count' => count($newValues),
+                    ]
+                );
             }
         );
 
@@ -913,39 +1030,105 @@ class DoctorAvailabilityService
 
 
     /**
-     * Execute an availability mutation under a doctor-profile lock.
-     *
-     * All availability mutations must acquire this lock first.
+     * Execute an availability mutation with doctor-row locking,
+     * transaction recovery, and bounded deadlock retries.
      */
     private function executeAvailabilityTransaction(
         int $doctorProfileId,
         callable $callback
     ): mixed {
-        $this->db->transBegin();
+        $maxAttempts = 3;
 
-        try {
-            $this->lockDoctorForAvailability($doctorProfileId);
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            $transactionStarted = false;
 
-            $result = $callback();
+            try {
+                if ($this->db->transBegin() === false) {
+                    throw new RuntimeException(
+                        'Unable to start availability transaction.'
+                    );
+                }
 
-            if ($this->db->transStatus() === false) {
-                throw new RuntimeException(
-                    'Availability transaction failed.'
+                $transactionStarted = true;
+
+                // Serialize all availability mutations for this doctor.
+                $this->lockDoctorForAvailability($doctorProfileId);
+
+                // Execute the requested availability operation.
+                $result = $callback();
+
+                if ($this->db->transStatus() === false) {
+                    throw new RuntimeException(
+                        'Availability transaction failed.'
+                    );
+                }
+
+                if ($this->db->transCommit() === false) {
+                    throw new RuntimeException(
+                        'Unable to commit availability transaction.'
+                    );
+                }
+
+                return $result;
+
+            } catch (Throwable $e) {
+                // Preserve the original database error before rollback.
+                $databaseError = $this->db->error();
+
+                $databaseErrorCode = (int) (
+                    $databaseError['code'] ?? 0
                 );
-            }
 
-            if ($this->db->transCommit() === false) {
-                throw new RuntimeException(
-                    'Unable to commit availability transaction.'
+                $exceptionCode = (int) $e->getCode();
+
+                $retryableCodes = [1213, 1205];
+
+                $shouldRetry = (
+                    in_array($databaseErrorCode, $retryableCodes, true)
+                    || in_array($exceptionCode, $retryableCodes, true)
                 );
+
+                // Roll back the failed transaction.
+                if ($transactionStarted) {
+                    try {
+                        $this->db->transRollback();
+                    } catch (Throwable $rollbackException) {
+                        log_message(
+                            'error',
+                            'Availability transaction rollback failed: {message}',
+                            [
+                                'message' => $rollbackException->getMessage(),
+                            ]
+                        );
+                    }
+                }
+
+                // Reset transaction status before another attempt.
+                $this->db->resetTransStatus();
+
+                // Do not retry ordinary application or validation errors.
+                if (!$shouldRetry || $attempt === $maxAttempts) {
+                    throw $e;
+                }
+
+                log_message(
+                    'warning',
+                    'Retrying availability transaction after MySQL concurrency error.',
+                    [
+                        'doctor_profile_id' => $doctorProfileId,
+                        'attempt' => $attempt,
+                        'mysql_error_code' => $databaseErrorCode,
+                    ]
+                );
+
+                // Bounded backoff: 100ms, then 200ms.
+                usleep(100000 * $attempt);
             }
-
-            return $result;
-        } catch (Throwable $e) {
-            $this->db->transRollback();
-
-            throw $e;
         }
+
+        throw new RuntimeException(
+            'Availability transaction failed after maximum retry attempts.'
+        );
     }
 
 
@@ -1002,6 +1185,29 @@ class DoctorAvailabilityService
                 }
             }
         }
+    }
+
+
+    /**
+     * Remove database-generated fields from availability audit snapshots.
+     */
+    private function prepareAvailabilityAuditSnapshot(
+        array $records,
+        array $fields
+    ): array {
+        $snapshot = [];
+
+        foreach ($records as $record) {
+            $item = [];
+
+            foreach ($fields as $field) {
+                $item[$field] = $record[$field] ?? null;
+            }
+
+            $snapshot[] = $item;
+        }
+
+        return $snapshot;
     }
 
 }
