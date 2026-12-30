@@ -36,16 +36,16 @@ class AppointmentService
         $this->db = $db ?? Database::connect();
 
         $this->appointmentModel =
-            $appointmentModel ?? new AppointmentModel();
+            $appointmentModel ?? new AppointmentModel($this->db);
 
         $this->patientProfileModel =
-            $patientProfileModel ?? new PatientProfileModel();
+            $patientProfileModel ?? new PatientProfileModel($this->db);
 
         $this->doctorProfileModel =
-            $doctorProfileModel ?? new DoctorProfileModel();
+            $doctorProfileModel ?? new DoctorProfileModel($this->db);
 
         $this->userModel =
-            $userModel ?? new UserModel();
+            $userModel ?? new UserModel($this->db);
 
         $this->authorizationService =
             $authorizationService ?? new AuthorizationService();
@@ -245,26 +245,9 @@ class AppointmentService
                     'Invalid idempotency key.'
                 );
             }
-
-            $existing = $this->appointmentModel
-                ->findByIdempotencyKey($idempotencyKey);
-
-            if ($existing !== null) {
-                if (
-                    (int) $existing['created_by_user_id']
-                    !== $actorUserId
-                ) {
-                    throw new DomainException(
-                        'Idempotency key is already associated with another request.'
-                    );
-                }
-
-                return $this->formatAppointmentResponse($existing);
-            }
         }
 
         // Snapshot the doctor's current consultation fee.
-        $consultationFee = (float) $doctor['consultation_fee'];
 
         $appointmentData = [
             'appointment_number' => $this->generateAppointmentNumber(),
@@ -280,12 +263,6 @@ class AppointmentService
             'status' => AppointmentModel::STATUS_PENDING,
 
             'consultation_mode' => $mode,
-            'consultation_fee' => number_format(
-                $consultationFee,
-                2,
-                '.',
-                ''
-            ),
 
             'reason_for_visit' => $reason,
 
@@ -293,37 +270,63 @@ class AppointmentService
             'idempotency_key' => $idempotencyKey,
         ];
 
-        // Initial overlap check. Concurrency protection is added
-        // separately in Step 9.6.6.
-        $doctorConflicts = $this->appointmentModel
-            ->findDoctorOverlappingAppointments(
+
+        $this->db->transBegin();
+
+        try {
+
+            // Always acquire locks in this order:
+            // 1. Doctor profile
+            // 2. Patient profile
+
+            $lockedDoctor = $this->lockDoctorForBooking(
+                $doctorProfileId
+            );
+
+            $lockedPatient = $this->lockPatientForBooking(
+                (int) $patient['id'],
+                $actorUserId
+            );
+
+            // Check idempotency inside the transaction.
+            if ($idempotencyKey !== null) {
+                // This avoids retrieving another user's appointment unnecessarily.With the composite unique index, the database also prevents duplicate keys for the same user.
+                $existing = $this->appointmentModel
+                    ->findByIdempotencyKey(
+                        $idempotencyKey,
+                        $actorUserId
+                    );
+
+                if ($existing !== null) {
+                    $this->commitOrFail();
+
+                    return $this->formatAppointmentResponse($existing);
+                }
+            }
+
+
+            // Recheck both schedules while holding the locks.
+            // Lock doctor first.
+            $this->assertDoctorHasNoOverlap(
                 $doctorProfileId,
                 $appointmentData['scheduled_start_at'],
                 $appointmentData['scheduled_end_at']
             );
 
-        if ($doctorConflicts !== []) {
-            throw new DomainException(
-                'The selected doctor already has an appointment during this time.'
-            );
-        }
-
-        $patientConflicts = $this->appointmentModel
-            ->findPatientOverlappingAppointments(
-                (int) $patient['id'],
+            // Lock patient second.
+            $this->assertPatientHasNoOverlap(
+                (int) $lockedPatient['id'],
                 $appointmentData['scheduled_start_at'],
                 $appointmentData['scheduled_end_at']
             );
 
-        if ($patientConflicts !== []) {
-            throw new DomainException(
-                'You already have an appointment during this time.'
+            $appointmentData['consultation_fee'] = number_format(
+                (float) $lockedDoctor['consultation_fee'],
+                2,
+                '.',
+                ''
             );
-        }
 
-        $this->db->transBegin();
-
-        try {
             $appointmentId = $this->appointmentModel->insert(
                 $appointmentData
             );
@@ -367,7 +370,25 @@ class AppointmentService
             return $this->formatAppointmentResponse($appointment);
 
         } catch (Throwable $e) {
+            // Retrieving the existing appointment after rollback, because the transaction that encountered the duplicate must first release its locks and end. The subsequent lookup can then retrieve the committed appointment.
             $this->db->transRollback();
+
+            // Recover only when this was an idempotent request
+            // and the database reported a duplicate-key violation.
+            if (
+                $idempotencyKey !== null
+                && $this->isDuplicateKeyException($e)
+            ) {
+                $existing = $this->appointmentModel
+                    ->findByIdempotencyKey(
+                        $idempotencyKey,
+                        $actorUserId
+                    );
+
+                if ($existing !== null) {
+                    return $this->formatAppointmentResponse($existing);
+                }
+            }
 
             throw $e;
         }
@@ -1062,5 +1083,219 @@ class AppointmentService
         }
 
         return $response;
+    }
+
+
+    /**
+     * Lock a doctor profile for booking to prevent concurrent appointment creation.
+     *
+     * This method should be called within a transaction to ensure that the doctor
+     * profile is locked until the transaction is committed or rolled back.
+     *
+     * @param int $doctorProfileId The ID of the doctor profile to lock.
+     * @return array The locked doctor profile data.
+     * @throws DomainException If the doctor profile is not found or not available for booking.
+     */
+
+    private function lockDoctorForBooking(int $doctorProfileId): array
+    {
+        $doctor = $this->db->query(
+            '
+            SELECT
+                dp.id,
+                dp.user_id,
+                dp.verification_status,
+                u.status AS user_status
+            FROM doctor_profiles dp
+            INNER JOIN users u ON u.id = dp.user_id
+            WHERE dp.id = ?
+            FOR UPDATE
+            ',
+            [$doctorProfileId]
+        )->getRowArray();
+
+        if ($doctor === null) {
+            throw new DomainException('Doctor profile not found.');
+        }
+
+        if (
+            $doctor['verification_status'] !== 'verified'
+            || $doctor['user_status'] !== 'active'
+        ) {
+            throw new DomainException(
+                'Doctor is not currently available for appointments.'
+            );
+        }
+
+        return $doctor;
+    }
+
+
+    /**
+     * Lock a patient profile for booking to prevent concurrent appointment creation.
+     *
+     * This method should be called within a transaction to ensure that the patient
+     * profile is locked until the transaction is committed or rolled back.
+     *
+     * @param int $patientProfileId The ID of the patient profile to lock.
+     * @param int $actorUserId The ID of the authenticated user attempting to book the appointment.
+     * @return array The locked patient profile data.
+     * @throws DomainException If the patient profile is not found, does not belong to the actor, or is not active.
+     */
+    private function lockPatientForBooking(
+        int $patientProfileId,
+        int $actorUserId
+    ): array {
+        $patient = $this->db->query(
+            '
+            SELECT
+                pp.id,
+                pp.user_id,
+                u.status AS user_status
+            FROM patient_profiles pp
+            INNER JOIN users u ON u.id = pp.user_id
+            WHERE pp.id = ?
+            FOR UPDATE
+            ',
+            [$patientProfileId]
+        )->getRowArray();
+
+        if ($patient === null) {
+            throw new DomainException('Patient profile not found.');
+        }
+
+        if ((int) $patient['user_id'] !== $actorUserId) {
+            throw new DomainException(
+                'You cannot book an appointment for another patient.'
+            );
+        }
+
+        if ($patient['user_status'] !== 'active') {
+            throw new DomainException(
+                'Patient account is not active.'
+            );
+        }
+
+        return $patient;
+    }
+
+
+
+    /**
+     * Check for overlapping appointments for a doctor.
+     *
+     * This method checks if the specified doctor has any existing appointments
+     * that overlap with the given start and end times. It considers only
+     * appointments with statuses that block new bookings.
+     *
+     * @param int $doctorProfileId The ID of the doctor profile to check.
+     * @param string $startAt The proposed appointment start time in UTC (Y-m-d H:i:s format).
+     * @param string $endAt The proposed appointment end time in UTC (Y-m-d H:i:s format).
+     * @throws DomainException If the doctor already has an overlapping appointment.
+     */
+    private function assertDoctorHasNoOverlap(
+        int $doctorProfileId,
+        string $startAt,
+        string $endAt
+    ): void {
+        $statuses = AppointmentModel::getBlockingStatuses();
+
+        $placeholders = implode(
+            ', ',
+            array_fill(0, count($statuses), '?')
+        );
+
+        $bindings = [
+            $doctorProfileId,
+            $endAt,
+            $startAt,
+            ...$statuses,
+        ];
+
+        $existing = $this->db->query(
+            "
+            SELECT id
+            FROM appointments
+            WHERE doctor_profile_id = ?
+            AND scheduled_start_at < ?
+            AND scheduled_end_at > ?
+            AND status IN ({$placeholders})
+            LIMIT 1
+            ",
+            $bindings
+        )->getRowArray();
+
+        if ($existing !== null) {
+            throw new DomainException(
+                'Doctor already has an appointment during this time.'
+            );
+        }
+    }
+
+
+    /**
+     * Check for overlapping appointments for a patient.
+     *
+     * This method checks if the specified patient has any existing appointments
+     * that overlap with the given start and end times. It considers only
+     * appointments with statuses that block new bookings.
+     *
+     * @param int $patientProfileId The ID of the patient profile to check.
+     * @param string $startAt The proposed appointment start time in UTC (Y-m-d H:i:s format).
+     * @param string $endAt The proposed appointment end time in UTC (Y-m-d H:i:s format).
+     * @throws DomainException If the patient already has an overlapping appointment.
+     */
+    private function assertPatientHasNoOverlap(
+        int $patientProfileId,
+        string $startAt,
+        string $endAt
+    ): void {
+        $statuses = AppointmentModel::getBlockingStatuses();
+
+        $placeholders = implode(
+            ', ',
+            array_fill(0, count($statuses), '?')
+        );
+
+        $bindings = [
+            $patientProfileId,
+            $endAt,
+            $startAt,
+            ...$statuses,
+        ];
+
+        $existing = $this->db->query(
+            "
+            SELECT id
+            FROM appointments
+            WHERE patient_profile_id = ?
+            AND scheduled_start_at < ?
+            AND scheduled_end_at > ?
+            AND status IN ({$placeholders})
+            LIMIT 1
+            ",
+            $bindings
+        )->getRowArray();
+
+        if ($existing !== null) {
+            throw new DomainException(
+                'You already have an appointment during this time.'
+            );
+        }
+    }
+
+    /**
+     * Determine if a database exception is due to a duplicate key constraint violation.
+     *
+     * @param Throwable $exception The exception to check.
+     * @return bool True if the exception is a duplicate key violation, false otherwise.
+     */
+    private function isDuplicateKeyException(Throwable $exception): bool
+    {
+        $message = strtolower($exception->getMessage());
+
+        return (int) $exception->getCode() === 1062
+            || str_contains($message, 'duplicate entry')
+            || str_contains($message, '1062');
     }
 }

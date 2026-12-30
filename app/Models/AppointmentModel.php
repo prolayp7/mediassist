@@ -122,12 +122,22 @@ class AppointmentModel extends Model
      * Find appointment by idempotency key.
      */
     public function findByIdempotencyKey(
-        string $idempotencyKey
+        string $idempotencyKey,
+        ?int $createdByUserId = null
     ): ?array {
-        return $this->where(
+        $builder = $this->where(
             'idempotency_key',
             $idempotencyKey
-        )->first();
+        );
+
+        if ($createdByUserId !== null) {
+            $builder->where(
+                'created_by_user_id',
+                $createdByUserId
+            );
+        }
+
+        return $builder->first();
     }
 
     /**
