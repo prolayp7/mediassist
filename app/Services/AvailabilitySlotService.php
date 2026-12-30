@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
 use InvalidArgumentException;
+use DomainException;
 
 class AvailabilitySlotService
 {
@@ -371,14 +372,10 @@ class AvailabilitySlotService
      */
     private function secondsToTime(int $seconds): string
     {
-        if ($seconds < 0 || $seconds > 86400) {
+        if ($seconds < 0 || $seconds > 86399) {
             throw new InvalidArgumentException(
                 'Invalid time interval boundary.'
             );
-        }
-
-        if ($seconds === 86400) {
-            return '24:00:00';
         }
 
         return sprintf(
@@ -910,7 +907,6 @@ class AvailabilitySlotService
             ->setTimezone($utcTimezone);
 
         $durationSeconds = $appointmentDuration * 60;
-        $bufferSeconds = $bufferMinutes * 60;
         $stepSeconds = $durationSeconds + $bufferSeconds;
 
         // 8. Generate candidate slots.
@@ -939,20 +935,50 @@ class AvailabilitySlotService
                 );
 
                 try {
-                    // 9. Convert candidate boundaries to UTC.
+                    // Convert the candidate's local start time to UTC.
                     $candidateStartUtc = $this->convertLocalDateTimeToUtc(
                         $date,
                         $localStartTime,
                         $timezone
                     );
 
-                    $candidateEndUtc = $this->convertLocalDateTimeToUtc(
-                        $date,
-                        $localEndTime,
+                    // Appointment duration represents elapsed time, not wall-clock time.
+                    // Therefore, calculate the end using UTC.
+                    $candidateEndUtc = $candidateStartUtc->modify(
+                        "+{$durationSeconds} seconds"
+                    );
+
+                    // Convert the calculated end back into the doctor's timezone.
+                    $localStart = $this->convertUtcToLocal(
+                        $candidateStartUtc,
                         $timezone
                     );
+
+                    $localEnd = $this->convertUtcToLocal(
+                        $candidateEndUtc,
+                        $timezone
+                    );
+
+                    // Do not generate appointments extending into another local date.
+                    if (
+                        $localEnd->format('Y-m-d') !== $date
+                    ) {
+                        continue;
+                    }
+
+                    $localEndSeconds = $this->timeToSeconds(
+                        $localEnd->format('H:i:s')
+                    );
+
+                    // Ensure the complete appointment fits inside the working interval.
+                    if (
+                        $localEndSeconds > $intervalEnd
+                        || $localEndSeconds <= $candidateStart
+                    ) {
+                        continue;
+                    }
                 } catch (InvalidArgumentException $e) {
-                    // Skip nonexistent or ambiguous DST wall-clock times.
+                    // Skip nonexistent or ambiguous DST start times.
                     continue;
                 }
 
