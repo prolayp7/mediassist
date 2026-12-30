@@ -19,6 +19,13 @@ class Home extends BaseController
         ]);
     }
 
+    public function doctors(): string
+    {
+        return view('doctors/index', [
+            'title' => 'Find Doctors | MediAssist',
+        ]);
+    }
+
     public function index()
     {
         $userId = $this->request->getServer('AUTHENTICATED_USER_ID');

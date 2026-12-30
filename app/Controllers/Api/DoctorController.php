@@ -98,6 +98,138 @@ class DoctorController extends BaseController
         }
     }
 
+    public function directory(): ResponseInterface
+    {
+        try {
+            $db = db_connect();
+            $page = max(1, (int) $this->request->getGet('page'));
+            $perPage = max(
+                1,
+                min(100, (int) ($this->request->getGet('perPage') ?? 12))
+            );
+            $offset = ($page - 1) * $perPage;
+            $search = trim((string) $this->request->getGet('search'));
+            $specializationValue = trim(
+                (string) $this->request->getGet('specialization')
+            );
+            $sortColumns = [
+                'name'             => 'u.name',
+                'qualification'    => 'dp.qualification',
+                'experience_years' => 'dp.experience_years',
+                'consultation_fee' => 'dp.consultation_fee',
+            ];
+            $sort = (string) ($this->request->getGet('sort') ?? 'name');
+            if (! array_key_exists($sort, $sortColumns)) {
+                $sort = 'name';
+            }
+            $order = strtolower((string) ($this->request->getGet('order') ?? 'asc'));
+            if (! in_array($order, ['asc', 'desc'], true)) {
+                $order = 'asc';
+            }
+
+            $specializations = $this->getPublicDoctorSpecializations($db);
+            $specializationId = null;
+            if ($specializationValue !== '') {
+                if (
+                    filter_var($specializationValue, FILTER_VALIDATE_INT) === false
+                    || (int) $specializationValue <= 0
+                ) {
+                    return $this->errorResponse(
+                        'Invalid specialization filter.',
+                        422
+                    );
+                }
+
+                $specializationId = (int) $specializationValue;
+                $availableIds = array_map(
+                    static fn (array $specialization): int =>
+                        (int) $specialization['id'],
+                    $specializations
+                );
+                if (! in_array($specializationId, $availableIds, true)) {
+                    return $this->errorResponse(
+                        'Invalid specialization filter.',
+                        422
+                    );
+                }
+            }
+
+            $total = $this->buildPublicDoctorDirectoryBuilder($db)
+                ->select('COUNT(DISTINCT dp.id) AS total', false)
+                ->get()
+                ->getRowArray();
+
+            $filteredBuilder = $this->buildPublicDoctorDirectoryBuilder($db);
+            $this->applyPublicDoctorDirectorySearch($filteredBuilder, $search);
+            $this->applyPublicDoctorSpecializationFilter(
+                $filteredBuilder,
+                $specializationId
+            );
+            $filtered = $filteredBuilder
+                ->select('COUNT(DISTINCT dp.id) AS filtered_total', false)
+                ->get()
+                ->getRowArray();
+
+            $doctorsBuilder = $this->buildPublicDoctorDirectoryBuilder($db)
+                ->select([
+                    'dp.id AS doctor_profile_id',
+                    'u.name',
+                    'dp.qualification',
+                    'dp.experience_years',
+                    'dp.consultation_fee',
+                    'dp.bio',
+                ])
+                ->select(
+                    "(SELECT GROUP_CONCAT(DISTINCT s.name ORDER BY s.name SEPARATOR ', ')
+                        FROM doctor_specializations ds
+                        INNER JOIN specializations s ON s.id = ds.specialization_id
+                        WHERE ds.doctor_profile_id = dp.id
+                            AND s.status = 'active') AS specializations",
+                    false
+                );
+            $this->applyPublicDoctorDirectorySearch($doctorsBuilder, $search);
+            $this->applyPublicDoctorSpecializationFilter(
+                $doctorsBuilder,
+                $specializationId
+            );
+            $doctors = $doctorsBuilder
+                ->orderBy($sortColumns[$sort], $order)
+                ->orderBy('dp.id', 'ASC')
+                ->limit($perPage, $offset)
+                ->get()
+                ->getResultArray();
+
+            $recordsFiltered = (int) ($filtered['filtered_total'] ?? 0);
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Doctor directory retrieved successfully.',
+                'data'    => $doctors,
+                'meta'    => [
+                    'pagination' => [
+                        'current_page' => $page,
+                        'per_page'     => $perPage,
+                        'total'        => $recordsFiltered,
+                        'total_pages'  => (int) ceil($recordsFiltered / $perPage),
+                    ],
+                    'recordsTotal'    => (int) ($total['total'] ?? 0),
+                    'recordsFiltered' => $recordsFiltered,
+                    'filters' => [
+                        'search'         => $search,
+                        'specialization' => $specializationId,
+                        'sort'           => $sort,
+                        'order'          => $order,
+                    ],
+                    'specializations' => $specializations,
+                ],
+            ]);
+        } catch (Throwable $e) {
+            log_message('error', '[DoctorController::directory] ' . $e->getMessage());
+
+            return $this->errorResponse('Unable to retrieve the doctor directory.', 500);
+        }
+    }
+
     public function exportExcel(): ResponseInterface
     {
         $temporaryFile = null;
@@ -616,6 +748,83 @@ class DoctorController extends BaseController
                 500
             );
         }
+    }
+
+    private function buildPublicDoctorDirectoryBuilder($db)
+    {
+        return $db->table('doctor_profiles dp')
+            ->join('users u', 'u.id = dp.user_id', 'inner')
+            ->join('user_roles ur', 'ur.user_id = u.id', 'inner')
+            ->join('roles r', 'r.id = ur.role_id', 'inner')
+            ->where('r.slug', 'doctor')
+            ->where('dp.verification_status', 'verified')
+            ->where('u.status', 'active')
+            ->where('u.deleted_at', null);
+    }
+
+    private function applyPublicDoctorDirectorySearch(
+        $builder,
+        string $search
+    ): void {
+        if ($search === '') {
+            return;
+        }
+
+        $builder->groupStart()
+            ->like('u.name', $search)
+            ->orLike('dp.qualification', $search)
+            ->orLike('dp.bio', $search)
+            ->groupEnd();
+    }
+
+    private function applyPublicDoctorSpecializationFilter(
+        $builder,
+        ?int $specializationId
+    ): void {
+        if ($specializationId === null) {
+            return;
+        }
+
+        $builder->where(
+            "EXISTS (
+                SELECT 1
+                FROM doctor_specializations ds
+                INNER JOIN specializations s ON s.id = ds.specialization_id
+                WHERE ds.doctor_profile_id = dp.id
+                    AND ds.specialization_id = {$specializationId}
+                    AND s.status = 'active'
+            )",
+            null,
+            false
+        );
+    }
+
+    private function getPublicDoctorSpecializations($db): array
+    {
+        return $db->table('specializations s')
+            ->select(['s.id', 's.name'])
+            ->where('s.status', 'active')
+            ->where(
+                "EXISTS (
+                    SELECT 1
+                    FROM doctor_specializations ds
+                    INNER JOIN doctor_profiles dp
+                        ON dp.id = ds.doctor_profile_id
+                    INNER JOIN users u ON u.id = dp.user_id
+                    INNER JOIN user_roles ur ON ur.user_id = u.id
+                    INNER JOIN roles r ON r.id = ur.role_id
+                    WHERE ds.specialization_id = s.id
+                        AND dp.verification_status = 'verified'
+                        AND u.status = 'active'
+                        AND u.deleted_at IS NULL
+                        AND r.slug = 'doctor'
+                )",
+                null,
+                false
+            )
+            ->orderBy('s.name', 'ASC')
+            ->get()
+            ->getResultArray();
     }
 
     private function doctorDirectoryFilters(): array

@@ -27,6 +27,13 @@ $routes->get('admin/patients', 'Admin\Patients::index', [
 ]);
 
 $routes->get('admin/doctors', 'Admin\Doctors::index', [
+    'filter' => [
+        'web-auth',
+        'permission:doctors.manage',
+    ],
+]);
+
+$routes->get('doctors', 'Home::doctors', [
     'filter' => 'web-auth',
 ]);
 
@@ -254,24 +261,28 @@ $routes->group('api/v1', [
 
     $routes->group('doctors', static function ($routes) {
 
+        $routes->get('directory', 'DoctorController::directory', [
+            'filter' => 'auth',
+        ]);
+
         $routes->get('', 'DoctorController::index', [
             'filter' => [
                 'auth',
-                'permission:doctors.view',
+                'permission:doctors.manage',
             ],
         ]);
 
         $routes->get('export/excel', 'DoctorController::exportExcel', [
             'filter' => [
                 'auth',
-                'permission:doctors.view',
+                'permission:doctors.manage',
             ],
         ]);
 
         $routes->get('export/pdf', 'DoctorController::exportPdf', [
             'filter' => [
                 'auth',
-                'permission:doctors.view',
+                'permission:doctors.manage',
             ],
         ]);
 
