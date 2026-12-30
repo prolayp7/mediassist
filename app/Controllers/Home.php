@@ -26,6 +26,13 @@ class Home extends BaseController
         ]);
     }
 
+    public function consultations(): string
+    {
+        return view('consultations/index', [
+            'title' => 'My Consultations | MediAssist',
+        ]);
+    }
+
     public function index()
     {
         $userId = $this->request->getServer('AUTHENTICATED_USER_ID');

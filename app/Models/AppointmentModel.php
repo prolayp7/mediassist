@@ -182,17 +182,33 @@ class AppointmentModel extends Model
         int $limit = 20,
         int $offset = 0
     ): array {
-        $builder = $this->where(
-            'patient_profile_id',
-            $patientProfileId
-        );
+        $builder = $this
+            ->select([
+                'appointments.*',
+                'doctor_users.name AS doctor_name',
+                'doctor_profiles.qualification AS doctor_qualification',
+            ])
+            ->join(
+                'doctor_profiles',
+                'doctor_profiles.id = appointments.doctor_profile_id',
+                'inner'
+            )
+            ->join(
+                'users AS doctor_users',
+                'doctor_users.id = doctor_profiles.user_id',
+                'inner'
+            )
+            ->where(
+                'appointments.patient_profile_id',
+                $patientProfileId
+            );
 
         if ($status !== null) {
-            $builder->where('status', $status);
+            $builder->where('appointments.status', $status);
         }
 
         return $builder
-            ->orderBy('scheduled_start_at', 'DESC')
+            ->orderBy('appointments.scheduled_start_at', 'DESC')
             ->findAll($limit, $offset);
     }
 

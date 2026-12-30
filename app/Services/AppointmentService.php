@@ -888,6 +888,8 @@ class AppointmentService
             'completed_at',
             'created_at',
             'updated_at',
+            'doctor_name',
+            'doctor_qualification',
         ];
 
         return array_intersect_key(

@@ -38,7 +38,11 @@ $routes->get('doctors', 'Home::doctors', [
 ]);
 
 // Consultation pages
-$routes->get('consultations/(:num)', 'Home::consultation/$1', [
+$routes->get('consultations', 'Home::consultations', [
+    'filter' => 'web-auth',
+]);
+
+$routes->get('consultations/(:num)', 'Home::consultationDetails/$1', [
     'filter' => 'web-auth',
 ]);
 
