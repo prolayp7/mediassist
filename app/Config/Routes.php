@@ -189,5 +189,40 @@ $routes->group('api/v1', [
     });
 
 
-    
+     /*
+    |--------------------------------------------------------------------------
+    | Appointment Management Routes
+    |--------------------------------------------------------------------------
+    */
+
+    $routes->group('appointments', static function ($routes) {
+
+        // Patient endpoints.
+        $routes->post(
+            '/',
+            'AppointmentController::create',
+            ['filter' => 'auth']
+        );
+
+        $routes->get(
+            'patient/me',
+            'AppointmentController::patientAppointments',
+            ['filter' => 'auth']
+        );
+
+        // Doctor endpoint.
+        $routes->get(
+            'doctor/me',
+            'AppointmentController::doctorAppointments',
+            ['filter' => 'auth']
+        );
+
+        // Appointment status management.
+        $routes->patch(
+            '(:num)/status',
+            'AppointmentController::changeStatus/$1',
+            ['filter' => 'auth']
+        );
+
+    });
 });

@@ -1,0 +1,383 @@
+<?php
+
+namespace App\Controllers\Api;
+
+use App\Controllers\BaseController;
+use App\Services\AppointmentService;
+use CodeIgniter\HTTP\ResponseInterface;
+use DomainException;
+use InvalidArgumentException;
+use RuntimeException;
+use Throwable;
+
+class AppointmentController extends BaseController
+{
+    private AppointmentService $appointmentService;
+
+    public function __construct()
+    {
+        $this->appointmentService = new AppointmentService();
+    }
+
+    /**
+     * POST /api/v1/appointments
+     *
+     * Book an appointment.
+     */
+    public function create(): ResponseInterface
+    {
+        try {
+            $data = $this->getJsonPayload();
+
+            if ($data === null) {
+                return $this->errorResponse(
+                    'A valid JSON request body is required.',
+                    400
+                );
+            }
+
+            $appointment = $this->appointmentService
+                ->createAppointment(
+                    $this->getActorUserId(),
+                    $data,
+                    $this->requestContext()
+                );
+
+            return $this->response->setStatusCode(201)->setJSON([
+                'success' => true,
+                'message' => 'Appointment created successfully.',
+                'data' => $appointment,
+            ]);
+
+        } catch (InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+
+        } catch (DomainException $e) {
+            return $this->errorResponse($e->getMessage(), 403);
+
+        } catch (RuntimeException $e) {
+            return $this->handleRuntimeException($e);
+
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[AppointmentController::create] {message}',
+                ['message' => $e->getMessage()]
+            );
+
+            return $this->errorResponse(
+                'Unable to create appointment.',
+                500
+            );
+        }
+    }
+
+    /**
+     * GET /api/v1/appointments/patient/me
+     *
+     * Retrieve the authenticated patient's appointments.
+     */
+    public function patientAppointments(): ResponseInterface
+    {
+        try {
+            $status = $this->request->getGet('status');
+
+            $limit = $this->getIntegerQueryParameter(
+                'limit',
+                20
+            );
+
+            $offset = $this->getIntegerQueryParameter(
+                'offset',
+                0
+            );
+
+            $appointments = $this->appointmentService
+                ->getPatientAppointments(
+                    $this->getActorUserId(),
+                    $status,
+                    $limit,
+                    $offset
+                );
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Patient appointments retrieved successfully.',
+                'data' => $appointments,
+            ]);
+
+        } catch (InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+
+        } catch (DomainException $e) {
+            return $this->errorResponse($e->getMessage(), 403);
+
+        } catch (RuntimeException $e) {
+            return $this->handleRuntimeException($e);
+
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[AppointmentController::patientAppointments] {message}',
+                ['message' => $e->getMessage()]
+            );
+
+            return $this->errorResponse(
+                'Unable to retrieve patient appointments.',
+                500
+            );
+        }
+    }
+
+    /**
+     * GET /api/v1/appointments/doctor/me
+     *
+     * Retrieve the authenticated doctor's appointments.
+     */
+    public function doctorAppointments(): ResponseInterface
+    {
+        try {
+            $status = $this->request->getGet('status');
+
+            $limit = $this->getIntegerQueryParameter(
+                'limit',
+                20
+            );
+
+            $offset = $this->getIntegerQueryParameter(
+                'offset',
+                0
+            );
+
+            $appointments = $this->appointmentService
+                ->getDoctorAppointments(
+                    $this->getActorUserId(),
+                    $status,
+                    $limit,
+                    $offset
+                );
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Doctor appointments retrieved successfully.',
+                'data' => $appointments,
+            ]);
+
+        } catch (InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+
+        } catch (DomainException $e) {
+            return $this->errorResponse($e->getMessage(), 403);
+
+        } catch (RuntimeException $e) {
+            return $this->handleRuntimeException($e);
+
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[AppointmentController::doctorAppointments] {message}',
+                ['message' => $e->getMessage()]
+            );
+
+            return $this->errorResponse(
+                'Unable to retrieve doctor appointments.',
+                500
+            );
+        }
+    }
+
+    /**
+     * PATCH /api/v1/appointments/{id}/status
+     *
+     * Change appointment status.
+     */
+    public function changeStatus(int $id): ResponseInterface
+    {
+        try {
+            $data = $this->getJsonPayload();
+
+            if ($data === null) {
+                return $this->errorResponse(
+                    'A valid JSON request body is required.',
+                    400
+                );
+            }
+
+            $allowedFields = [
+                'status',
+                'reason',
+            ];
+
+            $unexpectedFields = array_diff(
+                array_keys($data),
+                $allowedFields
+            );
+
+            if ($unexpectedFields !== []) {
+                return $this->errorResponse(
+                    'Request contains unsupported fields.',
+                    422
+                );
+            }
+
+            if (
+                !isset($data['status'])
+                || !is_string($data['status'])
+            ) {
+                return $this->errorResponse(
+                    'A valid appointment status is required.',
+                    422
+                );
+            }
+
+            $reason = $data['reason'] ?? null;
+
+            if (
+                $reason !== null
+                && !is_string($reason)
+            ) {
+                return $this->errorResponse(
+                    'Reason must be a string or null.',
+                    422
+                );
+            }
+
+            $appointment = $this->appointmentService
+                ->changeAppointmentStatus(
+                    $id,
+                    $this->getActorUserId(),
+                    $data['status'],
+                    $reason,
+                    $this->requestContext()
+                );
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Appointment status updated successfully.',
+                'data' => $appointment,
+            ]);
+
+        } catch (InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+
+        } catch (DomainException $e) {
+            return $this->errorResponse($e->getMessage(), 403);
+
+        } catch (RuntimeException $e) {
+            return $this->handleRuntimeException($e);
+
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[AppointmentController::changeStatus] {message}',
+                ['message' => $e->getMessage()]
+            );
+
+            return $this->errorResponse(
+                'Unable to update appointment status.',
+                500
+            );
+        }
+    }
+
+    /**
+     * Get authenticated user ID from AuthenticationFilter.
+     */
+    private function getActorUserId(): int
+    {
+        return (int) $this->request->getServer(
+            'AUTHENTICATED_USER_ID'
+        );
+    }
+
+    /**
+     * Decode JSON request payload.
+     */
+    private function getJsonPayload(): ?array
+    {
+        $data = $this->request->getJSON(true);
+
+        return is_array($data) ? $data : null;
+    }
+
+    /**
+     * Read an integer query parameter without accepting
+     * malformed numeric values.
+     */
+    private function getIntegerQueryParameter(
+        string $name,
+        int $default
+    ): int {
+        $value = $this->request->getGet($name);
+
+        if ($value === null) {
+            return $default;
+        }
+
+        if (
+            !is_string($value)
+            || !preg_match('/^(0|[1-9][0-9]*)$/', $value)
+        ) {
+            throw new InvalidArgumentException(
+                "Invalid {$name} parameter."
+            );
+        }
+
+        return (int) $value;
+    }
+
+    /**
+     * Build audit context.
+     */
+    private function requestContext(): array
+    {
+        return [
+            'ip_address' => $this->request->getIPAddress(),
+            'user_agent' => $this->request->getUserAgent()->getAgentString(),
+        ];
+    }
+
+    /**
+     * Handle runtime exceptions.
+     */
+    private function handleRuntimeException(
+        RuntimeException $e
+    ): ResponseInterface {
+        if (str_contains(
+            strtolower($e->getMessage()),
+            'not found'
+        )) {
+            return $this->errorResponse(
+                $e->getMessage(),
+                404
+            );
+        }
+
+        log_message(
+            'error',
+            '[AppointmentController] {message}',
+            ['message' => $e->getMessage()]
+        );
+
+        return $this->errorResponse(
+            'Unable to process appointment request.',
+            500
+        );
+    }
+
+    /**
+     * Standard error response.
+     */
+    private function errorResponse(
+        string $message,
+        int $statusCode
+    ): ResponseInterface {
+        return $this->response
+            ->setStatusCode($statusCode)
+            ->setJSON([
+                'success' => false,
+                'message' => $message,
+                'data' => null,
+            ]);
+    }
+}
