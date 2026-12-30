@@ -17,6 +17,8 @@ class PatientProfileModel extends Model
         'user_id',
         'date_of_birth',
         'gender',
+        'address',
+        'profile_picture',
         'emergency_contact_name',
         'emergency_contact_phone',
     ];

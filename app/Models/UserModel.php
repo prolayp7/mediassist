@@ -13,13 +13,13 @@ class UserModel extends Model
     protected $protectFields    = true;
 
     protected $allowedFields = [
-        'user_id',
-        'date_of_birth',
-        'gender',
-        'address',
-        'profile_picture',
-        'emergency_contact_name',
-        'emergency_contact_phone',
+        'name',
+        'email',
+        'password_hash',
+        'token_version',
+        'phone',
+        'status',
+        'email_verified_at',
     ];
 
     protected $useTimestamps = true;
@@ -36,6 +36,16 @@ class UserModel extends Model
     public function findByEmail(string $email): ?array
     {
         return $this->where('email', $email)->first();
+    }
+
+    /**
+     * Check email uniqueness, including soft-deleted accounts.
+     */
+    public function emailExistsIncludingDeleted(string $email): bool
+    {
+        return $this->db->table($this->table)
+            ->where('email', strtolower(trim($email)))
+            ->countAllResults() > 0;
     }
 
     /**

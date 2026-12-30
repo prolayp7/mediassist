@@ -53,7 +53,7 @@ class AuthController extends BaseController
         $userModel = new UserModel();
 
         return $this->response->setJSON(
-            $userModel->findByEmail($email) === null
+            ! $userModel->emailExistsIncludingDeleted($email)
         );
     }
 
@@ -136,7 +136,7 @@ class AuthController extends BaseController
         // Check for an existing account.
         $userModel = new \App\Models\UserModel($db);
 
-        if ($userModel->findByEmail($email)) {
+        if ($userModel->emailExistsIncludingDeleted($email)) {
             return $this->response
                 ->setStatusCode(409)
                 ->setJSON([
