@@ -70,7 +70,7 @@
                 </div>
 
                 <div class="col-md-4">
-                    <a href="<?= base_url('profile') ?>"
+                    <a href="<?= base_url('doctor/profile') ?>"
                        class="btn btn-outline-primary w-100 py-3">
                         My Profile
                     </a>

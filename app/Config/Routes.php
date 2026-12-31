@@ -47,6 +47,10 @@ $routes->get('doctor/consultations', 'Doctor\Consultations::index', [
     ],
 ]);
 
+$routes->get('doctor/profile', 'Doctor\Profile::index', [
+    'filter' => 'web-auth',
+]);
+
 $routes->get('doctors', 'Home::doctors', [
     'filter' => 'web-auth',
 ]);
@@ -174,6 +178,17 @@ $routes->group('api/v1', [
             ],
         ]);
 
+        $routes->get('me/picture', 'PatientController::myPicture', [
+            'filter' => 'auth',
+        ]);
+
+        $routes->post('me/picture', 'PatientController::updateMyPicture', [
+            'filter' => [
+                'auth',
+                'csrf-protection',
+            ],
+        ]);
+
         // Authenticated patient's own profile
         $routes->get('me', 'PatientController::me', [
             'filter' => 'auth',
@@ -287,6 +302,28 @@ $routes->group('api/v1', [
     // --------------------------------------------------------
 
     $routes->group('doctors', static function ($routes) {
+
+        $routes->get('me/picture', 'DoctorController::myPicture', [
+            'filter' => 'auth',
+        ]);
+
+        $routes->post('me/picture', 'DoctorController::updateMyPicture', [
+            'filter' => [
+                'auth',
+                'csrf-protection',
+            ],
+        ]);
+
+        $routes->get('me', 'DoctorController::me', [
+            'filter' => 'auth',
+        ]);
+
+        $routes->put('me', 'DoctorController::updateMe', [
+            'filter' => [
+                'auth',
+                'csrf-protection',
+            ],
+        ]);
 
         $routes->get('directory', 'DoctorController::directory', [
             'filter' => 'auth',

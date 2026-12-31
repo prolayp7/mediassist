@@ -20,6 +20,7 @@ class DoctorProfileModel extends Model
         'experience_years',
         'consultation_fee',
         'bio',
+        'profile_picture',
         'verification_status',
     ];
 

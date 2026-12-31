@@ -4,6 +4,7 @@ namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
 use App\Services\DoctorProfileService;
+use App\Services\ProfilePictureService;
 use CodeIgniter\HTTP\ResponseInterface;
 use DomainException;
 use InvalidArgumentException;
@@ -20,10 +21,276 @@ use Throwable;
 class DoctorController extends BaseController
 {
     private DoctorProfileService $doctorProfileService;
+    private ProfilePictureService $profilePictureService;
 
     public function __construct()
     {
         $this->doctorProfileService = new DoctorProfileService();
+        $this->profilePictureService = new ProfilePictureService();
+    }
+
+    /**
+     * Retrieve the authenticated doctor's own profile.
+     *
+     * GET /api/v1/doctors/me
+     */
+    public function me(): ResponseInterface
+    {
+        try {
+            $userId = $this->getActorUserId();
+            if ($userId === null) {
+                return $this->errorResponse(
+                    'Authentication is required.',
+                    401
+                );
+            }
+
+            $profileId = $this->getDoctorProfileIdForUser($userId);
+            $profile = $this->doctorProfileService
+                ->getDoctorProfile($profileId);
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Doctor profile retrieved successfully.',
+                'data'    => $this->formatOwnDoctorProfile($profile),
+            ]);
+        } catch (RuntimeException $e) {
+            return $this->handleRuntimeException($e);
+        } catch (Throwable $e) {
+            log_message('error', '[DoctorController::me] ' . $e->getMessage());
+
+            return $this->errorResponse(
+                'Unable to retrieve your doctor profile.',
+                500
+            );
+        }
+    }
+
+    /**
+     * Update editable fields on the authenticated doctor's own profile.
+     *
+     * PUT /api/v1/doctors/me
+     */
+    public function updateMe(): ResponseInterface
+    {
+        try {
+            $userId = $this->getActorUserId();
+            if ($userId === null) {
+                return $this->errorResponse(
+                    'Authentication is required.',
+                    401
+                );
+            }
+
+            $data = $this->getJsonPayload();
+            if ($data === null) {
+                return $this->errorResponse(
+                    'A valid JSON request body is required.',
+                    400
+                );
+            }
+
+            $allowedFields = [
+                'qualification',
+                'experience_years',
+                'consultation_fee',
+                'bio',
+            ];
+            if (
+                $data === []
+                || ! $this->hasOnlyAllowedFields($data, $allowedFields)
+            ) {
+                return $this->errorResponse(
+                    'Request must contain supported profile fields only.',
+                    422
+                );
+            }
+
+            if (
+                array_key_exists('qualification', $data)
+                && (
+                    ! is_string($data['qualification'])
+                    || trim($data['qualification']) === ''
+                    || mb_strlen(trim($data['qualification'])) > 255
+                )
+            ) {
+                return $this->errorResponse(
+                    'Qualification must be between 1 and 255 characters.',
+                    422
+                );
+            }
+
+            if (
+                array_key_exists('experience_years', $data)
+                && (
+                    (! is_int($data['experience_years'])
+                        && ! is_string($data['experience_years']))
+                    || filter_var(
+                        $data['experience_years'],
+                        FILTER_VALIDATE_INT
+                    ) === false
+                )
+            ) {
+                return $this->errorResponse(
+                    'Experience years must be a whole number.',
+                    422
+                );
+            }
+
+            if (
+                array_key_exists('consultation_fee', $data)
+                && ! is_int($data['consultation_fee'])
+                && ! is_float($data['consultation_fee'])
+                && ! is_string($data['consultation_fee'])
+            ) {
+                return $this->errorResponse(
+                    'Consultation fee must be a valid amount.',
+                    422
+                );
+            }
+
+            if (
+                array_key_exists('bio', $data)
+                && $data['bio'] !== null
+                && (
+                    ! is_string($data['bio'])
+                    || mb_strlen($data['bio']) > 10000
+                )
+            ) {
+                return $this->errorResponse(
+                    'Biography must not exceed 10000 characters.',
+                    422
+                );
+            }
+
+            $profileId = $this->getDoctorProfileIdForUser($userId);
+            $profile = $this->doctorProfileService->updateProfile(
+                $profileId,
+                $data,
+                $userId,
+                $this->requestContext()
+            );
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Doctor profile updated successfully.',
+                'data'    => $this->formatOwnDoctorProfile($profile),
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        } catch (RuntimeException $e) {
+            return $this->handleRuntimeException($e);
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[DoctorController::updateMe] ' . $e->getMessage()
+            );
+
+            return $this->errorResponse(
+                'Unable to update your doctor profile.',
+                500
+            );
+        }
+    }
+
+    /**
+     * Serve the authenticated doctor's own profile picture.
+     */
+    public function myPicture(): ResponseInterface
+    {
+        $userId = $this->getActorUserId();
+        if ($userId === null) {
+            return $this->response->setStatusCode(401);
+        }
+
+        try {
+            $profileId = $this->getDoctorProfileIdForUser($userId);
+            $profile = $this->doctorProfileService
+                ->getDoctorProfile($profileId);
+            $image = $this->profilePictureService->read(
+                $profile['doctor']['profile_picture'] ?? null,
+                'doctor'
+            );
+
+            if ($image === null) {
+                return $this->response->setStatusCode(404);
+            }
+
+            return $this->response
+                ->setContentType($image['mime'])
+                ->setHeader('X-Content-Type-Options', 'nosniff')
+                ->setHeader('Cache-Control', 'private, max-age=3600')
+                ->setBody($image['body']);
+        } catch (RuntimeException $e) {
+            return $this->handleRuntimeException($e);
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[DoctorController::myPicture] ' . $e->getMessage()
+            );
+
+            return $this->errorResponse(
+                'Unable to retrieve your profile picture.',
+                500
+            );
+        }
+    }
+
+    /**
+     * Upload or replace the authenticated doctor's profile picture.
+     */
+    public function updateMyPicture(): ResponseInterface
+    {
+        $userId = $this->getActorUserId();
+        if ($userId === null) {
+            return $this->errorResponse(
+                'Authentication is required.',
+                401
+            );
+        }
+
+        try {
+            $profileId = $this->getDoctorProfileIdForUser($userId);
+            $file = $this->request->getFile('profile_picture');
+
+            if ($file === null || $file->getError() === UPLOAD_ERR_NO_FILE) {
+                return $this->errorResponse(
+                    'Choose a profile picture to upload.',
+                    422
+                );
+            }
+
+            $this->profilePictureService->replaceForProfile(
+                'doctor',
+                $profileId,
+                $userId,
+                $file,
+                $this->request->getIPAddress(),
+                $this->request->getUserAgent()->getAgentString()
+            );
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Profile picture updated successfully.',
+                'data' => [
+                    'has_profile_picture' => true,
+                ],
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        } catch (RuntimeException $e) {
+            return $this->handleRuntimeException($e);
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[DoctorController::updateMyPicture] ' . $e->getMessage()
+            );
+
+            return $this->errorResponse(
+                'Unable to update your profile picture.',
+                500
+            );
+        }
     }
 
     public function index(): ResponseInterface
@@ -1114,6 +1381,49 @@ class DoctorController extends BaseController
         }
 
         return (int) $userId;
+    }
+
+    private function getDoctorProfileIdForUser(int $userId): int
+    {
+        $profile = db_connect()
+            ->table('doctor_profiles')
+            ->select('id')
+            ->where('user_id', $userId)
+            ->get()
+            ->getRowArray();
+
+        if ($profile === null) {
+            throw new RuntimeException('Doctor profile not found.');
+        }
+
+        return (int) $profile['id'];
+    }
+
+    private function formatOwnDoctorProfile(array $profile): array
+    {
+        $doctor = $profile['doctor'] ?? [];
+        $user = $profile['user'] ?? [];
+
+        return [
+            'doctor' => [
+                'id' => (int) ($doctor['id'] ?? 0),
+                'registration_number' => $doctor['registration_number'] ?? null,
+                'qualification' => $doctor['qualification'] ?? null,
+                'experience_years' => (int) ($doctor['experience_years'] ?? 0),
+                'consultation_fee' => $doctor['consultation_fee'] ?? null,
+                'bio' => $doctor['bio'] ?? null,
+                'has_profile_picture' => ! empty($doctor['profile_picture']),
+                'verification_status' => $doctor['verification_status'] ?? null,
+                'created_at' => $doctor['created_at'] ?? null,
+            ],
+            'user' => [
+                'name' => $user['name'] ?? null,
+                'email' => $user['email'] ?? null,
+                'phone' => $user['phone'] ?? null,
+                'created_at' => $user['created_at'] ?? null,
+            ],
+            'specializations' => $profile['specializations'] ?? [],
+        ];
     }
 
     /**

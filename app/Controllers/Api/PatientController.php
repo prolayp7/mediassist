@@ -4,6 +4,7 @@ namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
 use App\Services\PatientProfileService;
+use App\Services\ProfilePictureService;
 use CodeIgniter\HTTP\ResponseInterface;
 use InvalidArgumentException;
 use Mpdf\Mpdf;
@@ -20,10 +21,12 @@ use Throwable;
 class PatientController extends BaseController
 {
     private PatientProfileService $patientProfileService;
+    private ProfilePictureService $profilePictureService;
 
     public function __construct()
     {
         $this->patientProfileService = new PatientProfileService();
+        $this->profilePictureService = new ProfilePictureService();
     }
 
     /**
@@ -417,51 +420,112 @@ class PatientController extends BaseController
             ->get()
             ->getRowArray();
 
-        $relativePath = $profile['profile_picture'] ?? null;
+        return $this->profilePictureResponse(
+            $profile['profile_picture'] ?? null
+        );
+    }
 
-        if (
-            ! is_string($relativePath) ||
-            ! str_starts_with($relativePath, 'uploads/patient-profiles/')
-        ) {
-            return $this->response->setStatusCode(404);
+    /**
+     * Serve the authenticated patient's own profile picture.
+     */
+    public function myPicture(): ResponseInterface
+    {
+        $userId = $this->getActorUserId();
+        if ($userId === null) {
+            return $this->response->setStatusCode(401);
         }
 
-        $fileName = substr($relativePath, strlen('uploads/patient-profiles/'));
+        try {
+            $this->patientProfileService
+                ->getAuthenticatedPatientProfile($userId);
 
-        if ($fileName === '' || basename($fileName) !== $fileName) {
-            return $this->response->setStatusCode(404);
+            $profile = db_connect()
+                ->table('patient_profiles')
+                ->select('profile_picture')
+                ->where('user_id', $userId)
+                ->get()
+                ->getRowArray();
+
+            return $this->profilePictureResponse(
+                $profile['profile_picture'] ?? null
+            );
+        } catch (InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        } catch (RuntimeException $e) {
+            return $this->handleRuntimeException($e);
+        } catch (DomainException $e) {
+            return $this->errorResponse($e->getMessage(), 403);
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[PatientController::myPicture] ' . $e->getMessage()
+            );
+
+            return $this->errorResponse(
+                'Unable to retrieve your profile picture.',
+                500
+            );
+        }
+    }
+
+    /**
+     * Upload or replace the authenticated patient's profile picture.
+     */
+    public function updateMyPicture(): ResponseInterface
+    {
+        $userId = $this->getActorUserId();
+        if ($userId === null) {
+            return $this->errorResponse(
+                'Authentication is required.',
+                401
+            );
         }
 
-        $filePath = WRITEPATH . $relativePath;
+        try {
+            $profile = $this->patientProfileService
+                ->getAuthenticatedPatientProfile($userId);
+            $file = $this->request->getFile('profile_picture');
 
-        if (! is_file($filePath) || ! is_readable($filePath)) {
-            return $this->response->setStatusCode(404);
-        }
+            if ($file === null || $file->getError() === UPLOAD_ERR_NO_FILE) {
+                return $this->errorResponse(
+                    'Choose a profile picture to upload.',
+                    422
+                );
+            }
 
-        $imageInfo = getimagesize($filePath);
-        $allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
+            $this->profilePictureService->replaceForProfile(
+                'patient',
+                (int) $profile['id'],
+                $userId,
+                $file,
+                $this->request->getIPAddress(),
+                $this->request->getUserAgent()->getAgentString()
+            );
 
-        if (
-            $imageInfo === false ||
-            ! in_array($imageInfo['mime'], $allowedMimeTypes, true)
-        ) {
-            return $this->response->setStatusCode(404);
-        }
-
-        $image = file_get_contents($filePath);
-
-        if ($image === false) {
-            log_message('error', 'Unable to read patient profile picture: {path}', [
-                'path' => $filePath,
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Profile picture updated successfully.',
+                'data' => [
+                    'has_profile_picture' => true,
+                ],
             ]);
+        } catch (InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        } catch (RuntimeException $e) {
+            return $this->handleRuntimeException($e);
+        } catch (DomainException $e) {
+            return $this->errorResponse($e->getMessage(), 403);
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[PatientController::updateMyPicture] ' . $e->getMessage()
+            );
 
-            return $this->response->setStatusCode(500);
+            return $this->errorResponse(
+                'Unable to update your profile picture.',
+                500
+            );
         }
-
-        return $this->response
-            ->setContentType($imageInfo['mime'])
-            ->setHeader('Cache-Control', 'private, max-age=3600')
-            ->setBody($image);
     }
 
     /**
@@ -850,6 +914,25 @@ class PatientController extends BaseController
         }
 
         return (int) $userId;
+    }
+
+    private function profilePictureResponse(
+        ?string $relativePath
+    ): ResponseInterface {
+        $image = $this->profilePictureService->read(
+            $relativePath,
+            'patient'
+        );
+
+        if ($image === null) {
+            return $this->response->setStatusCode(404);
+        }
+
+        return $this->response
+            ->setContentType($image['mime'])
+            ->setHeader('X-Content-Type-Options', 'nosniff')
+            ->setHeader('Cache-Control', 'private, max-age=3600')
+            ->setBody($image['body']);
     }
 
     /**

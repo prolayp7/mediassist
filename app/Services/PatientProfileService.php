@@ -658,10 +658,15 @@ class PatientProfileService
             'updated_at',
         ];
 
-        return array_intersect_key(
+        $response = array_intersect_key(
             $profile,
             array_flip($allowedFields)
         );
+        $response['has_profile_picture'] =
+            is_string($profile['profile_picture'] ?? null)
+            && $profile['profile_picture'] !== '';
+
+        return $response;
     }
 
 

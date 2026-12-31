@@ -55,6 +55,14 @@
         font-weight: 650;
     }
 
+    .profile-avatar-image {
+        width: 64px;
+        height: 64px;
+        border: 1px solid #dbe8ed;
+        border-radius: 50%;
+        object-fit: cover;
+    }
+
     .profile-name {
         margin: 18px 0 4px;
         color: #2f3437;
@@ -165,6 +173,29 @@
 
                 <div id="profileAvatar" class="profile-avatar" aria-hidden="true">
                     --
+                </div>
+                <img id="profileAvatarImage"
+                     class="profile-avatar-image"
+                     alt="Patient profile picture"
+                     hidden>
+                <div class="mt-3">
+                    <button type="button"
+                            id="uploadProfilePictureButton"
+                            class="btn btn-outline-secondary btn-sm"
+                            disabled>
+                        Upload photo
+                    </button>
+                    <input type="file"
+                           id="profilePictureInput"
+                           class="visually-hidden"
+                           accept="image/jpeg,image/png,image/webp">
+                    <p class="password-requirement mb-0">
+                        JPG, PNG or WEBP, up to 2 MB.
+                    </p>
+                    <div id="profilePictureFeedback"
+                         class="small mt-2"
+                         role="status"
+                         aria-live="polite"></div>
                 </div>
                 <p id="profileName" class="profile-name">Loading profile...</p>
                 <p id="profileEmail" class="profile-email"></p>

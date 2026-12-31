@@ -91,8 +91,8 @@ $currentPath = trim(service('request')->getUri()->getPath(), '/');
             </li>
 
             <li class="nav-item">
-                <a href="<?= base_url('profile') ?>"
-                   class="nav-link <?= $currentPath === 'profile' ? 'active' : '' ?>">
+                <a href="<?= base_url('doctor/profile') ?>"
+                   class="nav-link <?= $currentPath === 'doctor/profile' ? 'active' : '' ?>">
                     <i class="bi bi-person me-2"></i>
                     My Profile
                 </a>

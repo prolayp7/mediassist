@@ -61,6 +61,7 @@ class PatientProfileModel extends Model
                 'users.phone',
                 'patient_profiles.date_of_birth',
                 'patient_profiles.gender',
+                'patient_profiles.profile_picture',
                 'patient_profiles.emergency_contact_name',
                 'patient_profiles.emergency_contact_phone',
                 'patient_profiles.created_at',

@@ -15,6 +15,12 @@
     const passwordFeedback = document.getElementById('passwordFeedback');
     const changePasswordButton =
         document.getElementById('changePasswordButton');
+    const profilePictureInput =
+        document.getElementById('profilePictureInput');
+    const uploadProfilePictureButton =
+        document.getElementById('uploadProfilePictureButton');
+    const profilePictureFeedback =
+        document.getElementById('profilePictureFeedback');
     let savedProfile = null;
 
     dateOfBirth.max = new Date().toISOString().slice(0, 10);
@@ -59,11 +65,41 @@
             || 'P';
     }
 
+    function displayProfilePicture(hasPicture) {
+        const avatar = document.getElementById('profileAvatar');
+        const image = document.getElementById('profileAvatarImage');
+        avatar.hidden = false;
+        image.hidden = true;
+
+        if (!hasPicture) {
+            return;
+        }
+
+        image.onload = () => {
+            image.hidden = false;
+            avatar.hidden = true;
+        };
+        image.onerror = () => {
+            image.hidden = true;
+            avatar.hidden = false;
+        };
+        image.src =
+            `${MediAssistAPI.baseURL}/patients/me/picture?v=${Date.now()}`;
+    }
+
+    function showPictureFeedback(message, type) {
+        profilePictureFeedback.textContent = message;
+        profilePictureFeedback.className = `small mt-2 text-${type}`;
+    }
+
     function populateProfile(profile) {
         document.getElementById('profileName').textContent =
             profile.name || 'Patient';
         document.getElementById('profileAvatar').textContent =
             initials(profile.name);
+        displayProfilePicture(profile.has_profile_picture === true);
+        uploadProfilePictureButton.textContent =
+            profile.has_profile_picture ? 'Change photo' : 'Upload photo';
         document.getElementById('profileEmail').textContent =
             profile.email || 'No email address';
         document.getElementById('profilePhone').textContent =
@@ -95,11 +131,81 @@
             fields.disabled = false;
             saveButton.disabled = false;
             cancelButton.disabled = false;
+            uploadProfilePictureButton.disabled = false;
         } catch (error) {
             showFeedback(
                 error.message || 'Unable to load your profile. Please try again.',
                 'danger'
             );
+        }
+    }
+
+    async function uploadProfilePicture(file) {
+        const allowedTypes = [
+            'image/jpeg',
+            'image/png',
+            'image/webp'
+        ];
+
+        if (file.type && !allowedTypes.includes(file.type)) {
+            showPictureFeedback(
+                'Choose a JPG, PNG or WEBP image.',
+                'danger'
+            );
+            profilePictureInput.value = '';
+            return;
+        }
+
+        if (file.size > 2 * 1024 * 1024) {
+            showPictureFeedback(
+                'Profile picture must not exceed 2 MB.',
+                'danger'
+            );
+            profilePictureInput.value = '';
+            return;
+        }
+
+        const formData = new FormData();
+        formData.append('profile_picture', file);
+        uploadProfilePictureButton.disabled = true;
+        uploadProfilePictureButton.textContent = 'Uploading...';
+        showPictureFeedback('', 'muted');
+
+        try {
+            const response = await MediAssistAPI.request(
+                '/patients/me/picture',
+                {
+                    method: 'POST',
+                    body: formData
+                }
+            );
+
+            if (!response.success) {
+                throw new Error(
+                    response.message || 'Unable to upload your photo.'
+                );
+            }
+
+            if (savedProfile) {
+                savedProfile.has_profile_picture = true;
+            }
+            displayProfilePicture(true);
+            showPictureFeedback(
+                'Your profile picture has been updated.',
+                'success'
+            );
+        } catch (error) {
+            showPictureFeedback(
+                error.message || 'Unable to upload your photo. Please try again.',
+                'danger'
+            );
+        } finally {
+            uploadProfilePictureButton.disabled = false;
+            uploadProfilePictureButton.textContent =
+                savedProfile && savedProfile.has_profile_picture
+                    ? 'Change photo'
+                    : 'Upload photo';
+            profilePictureInput.value = '';
         }
     }
 
@@ -215,6 +321,17 @@
         }
 
         feedback.classList.add('d-none');
+    });
+
+    uploadProfilePictureButton.addEventListener('click', () => {
+        profilePictureInput.click();
+    });
+
+    profilePictureInput.addEventListener('change', () => {
+        const [file] = profilePictureInput.files || [];
+        if (file) {
+            uploadProfilePicture(file);
+        }
     });
 
     async function updatePassword() {
