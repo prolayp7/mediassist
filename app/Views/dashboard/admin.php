@@ -59,47 +59,7 @@
 
     </div>
 
-    <div class="card border-0 shadow-sm">
-        <div class="card-header bg-white py-3">
-            <h5 class="mb-0">Administration</h5>
-        </div>
-
-        <div class="card-body">
-
-            <div class="row g-3">
-
-                <div class="col-md-3">
-                    <a href="<?= base_url('admin/users') ?>"
-                       class="btn btn-outline-primary w-100 py-3">
-                        Manage Users
-                    </a>
-                </div>
-
-                <div class="col-md-3">
-                    <a href="<?= base_url('admin/doctors') ?>"
-                       class="btn btn-outline-primary w-100 py-3">
-                        Manage Doctors
-                    </a>
-                </div>
-
-                <div class="col-md-3">
-                    <a href="<?= base_url('admin/consultations') ?>"
-                       class="btn btn-outline-primary w-100 py-3">
-                        Manage Appointments
-                    </a>
-                </div>
-
-                <div class="col-md-3">
-                    <a href="<?= base_url('admin/roles') ?>"
-                       class="btn btn-outline-primary w-100 py-3">
-                        Roles & Permissions
-                    </a>
-                </div>
-
-            </div>
-
-        </div>
-    </div>
+ 
 
 </div>
 

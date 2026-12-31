@@ -11,6 +11,10 @@
         </p>
     </div>
 
+    <div id="doctorDashboardError"
+         class="alert alert-danger d-none"
+         role="alert"></div>
+
     <div class="row g-3 mb-4">
 
         <div class="col-md-4">
@@ -79,4 +83,8 @@
 
 </div>
 
+<?= $this->endSection() ?>
+
+<?= $this->section('scripts') ?>
+<script src="<?= base_url('assets/js/pages/doctor/dashboard.js') ?>"></script>
 <?= $this->endSection() ?>
