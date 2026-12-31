@@ -20,6 +20,7 @@ class JwtService
 
     private const MCP_TOKEN_TYPE = 'mcp';
     private const MCP_AUDIENCE = 'mediassist-mcp';
+    private const MCP_TOKEN_TTL = 300;
 
     public function __construct(
         ?string $secret = null,
@@ -106,7 +107,7 @@ class JwtService
         $issuedAt = time();
 
         // MCP tokens have a shorter lifetime than normal API tokens.
-        $expiresAt = $issuedAt + 300;
+        $expiresAt = $issuedAt + self::MCP_TOKEN_TTL;
 
         $payload = [
             'iss'       => $this->issuer,
@@ -130,7 +131,7 @@ class JwtService
         return [
             'access_token' => $token,
             'token_type'   => 'Bearer',
-            'expires_in'   => 300,
+            'expires_in'   => self::MCP_TOKEN_TTL,
             'expires_at'   => $expiresAt,
         ];
     }
@@ -150,6 +151,7 @@ class JwtService
         try {
             $this->validateConfiguration();
 
+            // Temporarily apply configured JWT leeway.
             $previousLeeway = JWT::$leeway;
             JWT::$leeway = $this->leeway;
 
@@ -159,12 +161,16 @@ class JwtService
                     new Key($this->secret, self::ALGORITHM)
                 );
             } finally {
+                // Always restore the previous global leeway.
                 JWT::$leeway = $previousLeeway;
             }
 
             $claims = (array) $decoded;
 
-            // Validate common JWT claims.
+            // ----------------------------------------------------
+            // 1. Validate issuer, audience and token type.
+            // ----------------------------------------------------
+
             if (
                 ($claims['iss'] ?? null) !== $this->issuer ||
                 ($claims['aud'] ?? null) !== self::MCP_AUDIENCE ||
@@ -173,7 +179,10 @@ class JwtService
                 return null;
             }
 
-            // Validate user identity.
+            // ----------------------------------------------------
+            // 2. Validate user identity.
+            // ----------------------------------------------------
+
             if (
                 !isset($claims['sub']) ||
                 !is_string($claims['sub']) ||
@@ -183,7 +192,10 @@ class JwtService
                 return null;
             }
 
-            // Validate token ID.
+            // ----------------------------------------------------
+            // 3. Validate JWT ID.
+            // ----------------------------------------------------
+
             if (
                 !isset($claims['jti']) ||
                 !is_string($claims['jti']) ||
@@ -192,7 +204,10 @@ class JwtService
                 return null;
             }
 
-            // Validate timestamps.
+            // ----------------------------------------------------
+            // 4. Validate timestamps.
+            // ----------------------------------------------------
+
             if (
                 !isset($claims['iat']) ||
                 !is_int($claims['iat']) ||
@@ -211,23 +226,50 @@ class JwtService
                 return null;
             }
 
-            // Validate MCP scope.
+            // ----------------------------------------------------
+            // 5. Validate MCP scope.
+            // ----------------------------------------------------
+
             if (
                 !isset($claims['scope']) ||
-                !is_string($claims['scope']) ||
-                !in_array(
-                    'mcp:tools',
-                    preg_split('/\s+/', trim($claims['scope'])),
-                    true
-                )
+                !is_string($claims['scope'])
             ) {
                 return null;
             }
 
-            // Validate token version.
+            $scopes = preg_split(
+                '/\s+/',
+                trim($claims['scope']),
+                -1,
+                PREG_SPLIT_NO_EMPTY
+            );
+
+            if (
+                !is_array($scopes) ||
+                !in_array('mcp:tools', $scopes, true)
+            ) {
+                return null;
+            }
+
+            // ----------------------------------------------------
+            // 6. Validate token version.
+            // ----------------------------------------------------
+
             if (
                 !isset($claims['ver']) ||
-                !is_numeric($claims['ver'])
+                !is_int($claims['ver']) ||
+                $claims['ver'] < 0
+            ) {
+                return null;
+            }
+
+            // ----------------------------------------------------
+            // 7. Enforce maximum MCP token lifetime.
+            // ----------------------------------------------------
+
+            if (
+                ($claims['exp'] - $claims['iat']) >
+                self::MCP_TOKEN_TTL
             ) {
                 return null;
             }

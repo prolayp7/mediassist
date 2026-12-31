@@ -733,8 +733,8 @@ class AuthController extends BaseController
             'X-MCP-Service-Key'
         );
 
-        // Fail closed if the service secret is not configured.
-        if ($configuredSecret === '') {
+        // Fail closed if the service secret is not configured.MCP_INTROSPECTION_SECRET should be a strong random secret. A 64-character hexadecimal value generated using openssl rand -hex 32 is suitable.
+        if (strlen($configuredSecret) < 32) {
             log_message(
                 'critical',
                 'MCP introspection secret is not configured.'
