@@ -88,7 +88,8 @@
             </div>
 
             <div class="table-responsive d-none"
-                 id="upcomingConsultationsContainer">
+                 id="upcomingConsultationsContainer"
+                 data-consultation-url="<?= esc(base_url('consultations'), 'attr') ?>">
 
                 <table class="table table-hover align-middle mb-0">
 
@@ -167,4 +168,8 @@
 
 </div>
 
+<?= $this->endSection() ?>
+
+<?= $this->section('scripts') ?>
+<script src="<?= base_url('assets/js/pages/patient/dashboard.js') ?>"></script>
 <?= $this->endSection() ?>
