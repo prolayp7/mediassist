@@ -2,7 +2,9 @@
 
 <?= $this->section('content') ?>
 
-<div class="container-fluid">
+<div class="container-fluid"
+     id="consultationPage"
+     data-appointment-id="<?= esc((string) $appointmentId, 'attr') ?>">
 
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
@@ -104,4 +106,8 @@
 
 </div>
 
+<?= $this->endSection() ?>
+
+<?= $this->section('scripts') ?>
+<script src="<?= base_url('assets/js/pages/patient/consultations.js') ?>"></script>
 <?= $this->endSection() ?>
