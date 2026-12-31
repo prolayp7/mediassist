@@ -85,17 +85,57 @@
         return `<span class="badge text-bg-${badgeClass}">${escapeHtml(label)}</span>`;
     }
 
-    function renderInitials(doctor) {
+    function renderDoctorAvatar(doctor) {
         const name = String(doctor.name || 'Doctor');
         const initials = name.trim().split(/\s+/).slice(0, 2)
             .map(part => part.charAt(0).toUpperCase()).join('') || 'D';
+        const hasPicture = Number(doctor.has_profile_picture) === 1;
+
         return `
             <span class="rounded-circle bg-light border d-inline-flex
-                         align-items-center justify-content-center me-2"
-                  style="width:40px;height:40px;">
-                <span class="small fw-semibold">${escapeHtml(initials)}</span>
+                         align-items-center justify-content-center me-2
+                         position-relative overflow-hidden"
+                  style="width:40px;height:40px;flex:0 0 40px;">
+                <span data-doctor-avatar-fallback
+                      class="small fw-semibold">${escapeHtml(initials)}</span>
+                ${hasPicture ? `
+                    <img data-doctor-picture
+                         data-profile-id="${escapeHtml(doctor.doctor_profile_id)}"
+                         class="position-absolute top-0 start-0 rounded-circle"
+                         style="width:40px;height:40px;object-fit:cover;opacity:0;"
+                         alt=""
+                         aria-hidden="true"
+                         loading="lazy"
+                         >
+                ` : ''}
             </span>
         `;
+    }
+
+    function loadDoctorPictures() {
+        const cacheKey = Date.now();
+
+        document.querySelectorAll(
+            '#doctorsTableBody img[data-doctor-picture]'
+        ).forEach(image => {
+            image.addEventListener('load', () => {
+                image.style.opacity = '1';
+                const fallback =
+                    image.parentElement.querySelector(
+                        '[data-doctor-avatar-fallback]'
+                    );
+                if (fallback) {
+                    fallback.hidden = true;
+                }
+            }, { once: true });
+            image.addEventListener('error', () => {
+                image.remove();
+            }, { once: true });
+
+            image.src = `${MediAssistAPI.baseURL}/doctors/${
+                encodeURIComponent(image.dataset.profileId)
+            }/picture?v=${cacheKey}`;
+        });
     }
 
     function formatFee(value) {
@@ -148,7 +188,7 @@
             <tr>
                 <td>
                     <div class="d-flex align-items-center">
-                        ${renderInitials(doctor)}
+                        ${renderDoctorAvatar(doctor)}
                         <div>
                             <div class="fw-semibold">${escapeHtml(doctor.name || '—')}</div>
                             <div class="small text-muted">ID: ${escapeHtml(doctor.user_id)}</div>
@@ -268,6 +308,7 @@
             }
 
             $('#doctorsTableBody').html(doctors.map(renderDoctorRow).join(''));
+            loadDoctorPictures();
             const start = ((state.page - 1) * state.perPage) + 1;
             const end = Math.min(start + doctors.length - 1, total);
             $('#doctorRecordInfo').text(

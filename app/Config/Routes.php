@@ -329,6 +329,13 @@ $routes->group('api/v1', [
             'filter' => 'auth',
         ]);
 
+        $routes->get('(:num)/picture', 'DoctorController::picture/$1', [
+            'filter' => [
+                'auth',
+                'permission:doctors.view',
+            ],
+        ]);
+
         $routes->get(
             '(:num)/availability/slots',
             'DoctorAvailabilityController::getAvailableSlots/$1',

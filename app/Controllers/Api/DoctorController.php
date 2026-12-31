@@ -293,6 +293,52 @@ class DoctorController extends BaseController
         }
     }
 
+    /**
+     * Serve a doctor's profile picture to users with doctor-view permission.
+     *
+     * GET /api/v1/doctors/{id}/picture
+     */
+    public function picture(int $id): ResponseInterface
+    {
+        if ($id <= 0) {
+            return $this->response->setStatusCode(404);
+        }
+
+        try {
+            $profile = db_connect()
+                ->table('doctor_profiles')
+                ->select('profile_picture')
+                ->where('id', $id)
+                ->get()
+                ->getRowArray();
+
+            $image = $this->profilePictureService->read(
+                $profile['profile_picture'] ?? null,
+                'doctor'
+            );
+
+            if ($image === null) {
+                return $this->response->setStatusCode(404);
+            }
+
+            return $this->response
+                ->setContentType($image['mime'])
+                ->setHeader('X-Content-Type-Options', 'nosniff')
+                ->setHeader('Cache-Control', 'private, max-age=3600')
+                ->setBody($image['body']);
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[DoctorController::picture] ' . $e->getMessage()
+            );
+
+            return $this->errorResponse(
+                'Unable to retrieve doctor profile picture.',
+                500
+            );
+        }
+    }
+
     public function index(): ResponseInterface
     {
         try {
@@ -323,6 +369,12 @@ class DoctorController extends BaseController
                 ->getRowArray();
 
             $doctorsBuilder = $this->buildDoctorDirectoryQuery($db);
+            $doctorsBuilder->select(
+                "CASE WHEN dp.profile_picture IS NOT NULL
+                    AND dp.profile_picture != '' THEN 1 ELSE 0 END
+                    AS has_profile_picture",
+                false
+            );
             $this->applyDoctorDirectoryFilters($doctorsBuilder, $filters);
             $doctors = $doctorsBuilder
                 ->orderBy($filters['sortColumn'], $filters['order'])
