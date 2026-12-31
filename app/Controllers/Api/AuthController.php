@@ -616,96 +616,261 @@ class AuthController extends BaseController
 
 
     /**
- * POST /api/v1/auth/mcp-token
- *
- * Exchange an authenticated MediAssist API token
- * for a short-lived MCP access token.
- */
-public function issueMcpToken(): ResponseInterface
-{
-    // Require an explicit Bearer token.
-    // Do not allow browser-cookie authentication here.
-    $authorizationHeader = trim(
-        $this->request->getHeaderLine('Authorization')
-    );
-
-    if (
-        $authorizationHeader === '' ||
-        ! preg_match(
-            '/^Bearer\s+(.+)$/i',
-            $authorizationHeader,
-            $matches
-        )
-    ) {
-        return $this->response
-            ->setStatusCode(401)
-            ->setJSON([
-                'success' => false,
-                'message' => 'A valid Bearer token is required.',
-            ]);
-    }
-
-    // The AuthenticationFilter has already validated this token.
-    $user = $this->request->getServer('AUTHENTICATED_USER');
-
-    $userId = (int) $this->request->getServer(
-        'AUTHENTICATED_USER_ID'
-    );
-
-    if (! is_array($user) || $userId <= 0) {
-        return $this->response
-            ->setStatusCode(401)
-            ->setJSON([
-                'success' => false,
-                'message' => 'Unauthenticated.',
-            ]);
-    }
-
-    // Limit MCP token issuance per authenticated user.
-    if ($this->isRateLimited(
-        'mcp_token:' . $userId,
-        10,
-        60
-    )) {
-        return $this->rateLimitResponse();
-    }
-
-    try {
-        $jwtService = new JwtService();
-
-        $tokenVersion = (int) ($user['token_version'] ?? 0);
-
-        $tokenData = $jwtService->generateMcpAccessToken(
-            $userId,
-            $tokenVersion
+     * POST /api/v1/auth/mcp-token
+     *
+     * Exchange an authenticated MediAssist API token
+     * for a short-lived MCP access token.
+     */
+    public function issueMcpToken(): ResponseInterface
+    {
+        // Require an explicit Bearer token.
+        // Do not allow browser-cookie authentication here.
+        $authorizationHeader = trim(
+            $this->request->getHeaderLine('Authorization')
         );
 
-        return $this->response
-            ->setStatusCode(200)
-            ->setJSON([
-                'success' => true,
-                'message' => 'MCP access token generated successfully.',
-                'data' => $tokenData,
-            ]);
+        if (
+            $authorizationHeader === '' ||
+            ! preg_match(
+                '/^Bearer\s+(.+)$/i',
+                $authorizationHeader,
+                $matches
+            )
+        ) {
+            return $this->response
+                ->setStatusCode(401)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'A valid Bearer token is required.',
+                ]);
+        }
 
-    } catch (\Throwable $exception) {
+        // The AuthenticationFilter has already validated this token.
+        $user = $this->request->getServer('AUTHENTICATED_USER');
 
-        log_message(
-            'error',
-            'MCP token generation failed: {message}',
-            [
-                'message' => $exception->getMessage(),
-            ]
+        $userId = (int) $this->request->getServer(
+            'AUTHENTICATED_USER_ID'
         );
 
-        return $this->response
-            ->setStatusCode(500)
-            ->setJSON([
-                'success' => false,
-                'message' => 'Unable to generate MCP access token.',
-            ]);
+        if (! is_array($user) || $userId <= 0) {
+            return $this->response
+                ->setStatusCode(401)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Unauthenticated.',
+                ]);
+        }
+
+        // Limit MCP token issuance per authenticated user.
+        if ($this->isRateLimited(
+            'mcp_token:' . $userId,
+            10,
+            60
+        )) {
+            return $this->rateLimitResponse();
+        }
+
+        try {
+            $jwtService = new JwtService();
+
+            $tokenVersion = (int) ($user['token_version'] ?? 0);
+
+            $tokenData = $jwtService->generateMcpAccessToken(
+                $userId,
+                $tokenVersion
+            );
+
+            return $this->response
+                ->setStatusCode(200)
+                ->setJSON([
+                    'success' => true,
+                    'message' => 'MCP access token generated successfully.',
+                    'data' => $tokenData,
+                ]);
+
+        } catch (\Throwable $exception) {
+
+            log_message(
+                'error',
+                'MCP token generation failed: {message}',
+                [
+                    'message' => $exception->getMessage(),
+                ]
+            );
+
+            return $this->response
+                ->setStatusCode(500)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Unable to generate MCP access token.',
+                ]);
+        }
     }
-}
+
+
+    /**
+     * POST /api/v1/auth/mcp-introspect
+     *
+     * Validate an MCP access token for the MCP server.
+     *
+     * Authentication:
+     * X-MCP-Service-Key: <shared service secret>
+     *
+     * Request:
+     * {
+     *     "token": "<MCP access token>"
+     * }
+     */
+    public function mcpIntrospect(): ResponseInterface
+    {
+        // 1. Authenticate the calling MCP service.
+        $configuredSecret = (string) env(
+            'MCP_INTROSPECTION_SECRET',
+            ''
+        );
+
+        $providedSecret = $this->request->getHeaderLine(
+            'X-MCP-Service-Key'
+        );
+
+        // Fail closed if the service secret is not configured.
+        if ($configuredSecret === '') {
+            log_message(
+                'critical',
+                'MCP introspection secret is not configured.'
+            );
+
+            return $this->response
+                ->setStatusCode(503)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'MCP introspection is unavailable.',
+                ]);
+        }
+
+        if (
+            $providedSecret === '' ||
+            ! hash_equals($configuredSecret, $providedSecret)
+        ) {
+            return $this->response
+                ->setStatusCode(401)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Unauthorised service.',
+                ]);
+        }
+
+        // 2. Apply rate limiting after service authentication.
+        $ipAddress = (string) $this->request->getIPAddress();
+
+        if (
+            $this->isRateLimited(
+                'mcp_introspect:' . $ipAddress,
+                120,
+                60
+            )
+        ) {
+            return $this->rateLimitResponse();
+        }
+
+        // 3. Read the token from the JSON request body.
+        $payload = $this->request->getJSON(true);
+
+        if (
+            ! is_array($payload) ||
+            ! isset($payload['token']) ||
+            ! is_string($payload['token']) ||
+            trim($payload['token']) === '' ||
+            strlen($payload['token']) > 8192
+        ) {
+            return $this->response
+                ->setStatusCode(400)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'A valid token field is required.',
+                ]);
+        }
+
+        $token = trim($payload['token']);
+
+        try {
+            // 4. Validate MCP JWT signature and claims.
+            $jwtService = new JwtService();
+
+            $claims = $jwtService->validateMcpAccessToken($token);
+
+            if ($claims === null) {
+                return $this->response->setJSON([
+                    'active' => false,
+                ]);
+            }
+
+            $userId = (int) ($claims['sub'] ?? 0);
+            $jti = $claims['jti'] ?? null;
+            $tokenVersion = $claims['ver'] ?? null;
+
+            if (
+                $userId <= 0 ||
+                ! is_string($jti) ||
+                $jti === '' ||
+                ! is_numeric($tokenVersion)
+            ) {
+                return $this->response->setJSON([
+                    'active' => false,
+                ]);
+            }
+
+            // 5. Check database-backed token revocation.
+            $revocationModel = new \App\Models\AccessTokenRevocationModel();
+
+            if ($revocationModel->isRevoked($jti)) {
+                return $this->response->setJSON([
+                    'active' => false,
+                ]);
+            }
+
+            // 6. Check that the user still exists and is active.
+            $userModel = new UserModel();
+
+            $user = $userModel->findPublicById($userId);
+
+            if (
+                $user === null ||
+                ($user['status'] ?? null) !== 'active' ||
+                ! is_numeric($user['token_version'] ?? null) ||
+                (int) $user['token_version'] !== (int) $tokenVersion
+            ) {
+                return $this->response->setJSON([
+                    'active' => false,
+                ]);
+            }
+
+            // 7. Return only the minimum claims required by MCP.
+            return $this->response->setJSON([
+                'active' => true,
+                'sub' => (string) $userId,
+                'scope' => $claims['scope'],
+                'exp' => $claims['exp'],
+            ]);
+
+        } catch (\Throwable $exception) {
+
+            log_message(
+                'error',
+                'MCP token introspection failed: {message}',
+                [
+                    'message' => $exception->getMessage(),
+                ]
+            );
+
+            return $this->response
+                ->setStatusCode(500)
+                ->setJSON([
+                    'success' => false,
+                    'message' => 'Unable to validate MCP access token.',
+                ]);
+        }
+    }
 
     public function forgotPassword()
     {

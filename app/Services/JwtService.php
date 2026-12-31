@@ -135,6 +135,112 @@ class JwtService
         ];
     }
 
+
+    /**
+     * Validate an MCP access token.
+     *
+     * Returns decoded claims when valid, otherwise null.
+     */
+    public function validateMcpAccessToken(string $token): ?array
+    {
+        if (trim($token) === '') {
+            return null;
+        }
+
+        try {
+            $this->validateConfiguration();
+
+            $previousLeeway = JWT::$leeway;
+            JWT::$leeway = $this->leeway;
+
+            try {
+                $decoded = JWT::decode(
+                    $token,
+                    new Key($this->secret, self::ALGORITHM)
+                );
+            } finally {
+                JWT::$leeway = $previousLeeway;
+            }
+
+            $claims = (array) $decoded;
+
+            // Validate common JWT claims.
+            if (
+                ($claims['iss'] ?? null) !== $this->issuer ||
+                ($claims['aud'] ?? null) !== self::MCP_AUDIENCE ||
+                ($claims['token_use'] ?? null) !== self::MCP_TOKEN_TYPE
+            ) {
+                return null;
+            }
+
+            // Validate user identity.
+            if (
+                !isset($claims['sub']) ||
+                !is_string($claims['sub']) ||
+                !ctype_digit($claims['sub']) ||
+                (int) $claims['sub'] <= 0
+            ) {
+                return null;
+            }
+
+            // Validate token ID.
+            if (
+                !isset($claims['jti']) ||
+                !is_string($claims['jti']) ||
+                $claims['jti'] === ''
+            ) {
+                return null;
+            }
+
+            // Validate timestamps.
+            if (
+                !isset($claims['iat']) ||
+                !is_int($claims['iat']) ||
+                !isset($claims['nbf']) ||
+                !is_int($claims['nbf']) ||
+                !isset($claims['exp']) ||
+                !is_int($claims['exp'])
+            ) {
+                return null;
+            }
+
+            if (
+                $claims['exp'] <= $claims['iat'] ||
+                $claims['iat'] > time() + $this->leeway
+            ) {
+                return null;
+            }
+
+            // Validate MCP scope.
+            if (
+                !isset($claims['scope']) ||
+                !is_string($claims['scope']) ||
+                !in_array(
+                    'mcp:tools',
+                    preg_split('/\s+/', trim($claims['scope'])),
+                    true
+                )
+            ) {
+                return null;
+            }
+
+            // Validate token version.
+            if (
+                !isset($claims['ver']) ||
+                !is_numeric($claims['ver'])
+            ) {
+                return null;
+            }
+
+            return $claims;
+
+        } catch (Throwable $exception) {
+
+            // Never expose JWT validation details.
+            return null;
+        }
+    }
+
     /**
      * Validate an access token.
      *

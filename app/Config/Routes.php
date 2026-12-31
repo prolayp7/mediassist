@@ -143,8 +143,24 @@ $routes->group('api/v1', [
             'filter' => 'auth',
         ]);
 
-        $routes->post('auth/mcp-token','AuthController::issueMcpToken',
+                // --------------------------------------------------------
+        // MCP ROUTES
+        // --------------------------------------------------------
+
+        // Exchange an authenticated MediAssist access token
+        // for a short-lived MCP access token.
+        $routes->post(
+            'mcp-token',
+            'AuthController::issueMcpToken',
             ['filter' => 'auth']
+        );
+
+        // Validate MCP access tokens.
+        // Uses X-MCP-Service-Key authentication inside the controller.
+        // Do not attach the normal auth filter.
+        $routes->post(
+            'mcp-introspect',
+            'AuthController::mcpIntrospect'
         );
     });
 
@@ -525,5 +541,9 @@ $routes->group('api/v1', [
             ],
         ]);
     });
+
+
+
+    
 
 });
