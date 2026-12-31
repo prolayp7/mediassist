@@ -1202,6 +1202,14 @@ class AppointmentService
         if ($accessContext === 'doctor') {
             $response['patient'] = [
                 'name' => $appointment['patient_name'],
+                'email' => $appointment['patient_email'],
+                'phone' => $appointment['patient_phone'],
+                'date_of_birth' => $appointment['patient_date_of_birth'],
+                'gender' => $appointment['patient_gender'],
+                'emergency_contact_name' =>
+                    $appointment['patient_emergency_contact_name'],
+                'emergency_contact_phone' =>
+                    $appointment['patient_emergency_contact_phone'],
             ];
 
             $response['reason_for_visit'] =

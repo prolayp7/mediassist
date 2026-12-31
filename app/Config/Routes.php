@@ -22,6 +22,10 @@ $routes->get('forgot-password', 'Home::forgotPassword');
 $routes->get('reset-password', 'Home::resetPassword');
 
 // Admin pages
+$routes->get('admin/profile', 'Admin\Profile::index', [
+    'filter' => 'web-auth',
+]);
+
 $routes->get('admin/patients', 'Admin\Patients::index', [
     'filter' => 'web-auth',
 ]);

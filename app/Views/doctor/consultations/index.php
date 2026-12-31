@@ -83,6 +83,7 @@
                             <th>Mode</th>
                             <th>Fee</th>
                             <th>Status</th>
+                            <th>Details</th>
                         </tr>
                     </thead>
                     <tbody id="doctorConsultationsTable"></tbody>
@@ -119,6 +120,119 @@
                         </li>
                     </ul>
                 </nav>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade"
+     id="doctorConsultationDetailsModal"
+     tabindex="-1"
+     aria-labelledby="doctorConsultationDetailsTitle"
+     aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h2 class="modal-title fs-5"
+                        id="doctorConsultationDetailsTitle">
+                        Consultation details
+                    </h2>
+                    <p class="small text-muted mb-0">
+                        Appointment and assigned patient information
+                    </p>
+                </div>
+                <button type="button"
+                        class="btn-close"
+                        data-bs-dismiss="modal"
+                        aria-label="Close"></button>
+            </div>
+
+            <div class="modal-body">
+                <div id="doctorConsultationDetailsLoading"
+                     class="text-center text-muted py-4"
+                     role="status"
+                     aria-live="polite">
+                    Loading consultation details...
+                </div>
+
+                <div id="doctorConsultationDetailsError"
+                     class="alert alert-danger d-none"
+                     role="alert"></div>
+
+                <div id="doctorConsultationDetailsContent" class="d-none">
+                    <section class="mb-4"
+                             aria-labelledby="consultationDetailsHeading">
+                        <h3 id="consultationDetailsHeading"
+                            class="h6 mb-3">Consultation</h3>
+                        <dl class="row mb-0">
+                            <dt class="col-sm-4">Appointment number</dt>
+                            <dd class="col-sm-8"
+                                id="detailAppointmentNumber">—</dd>
+
+                            <dt class="col-sm-4">Status</dt>
+                            <dd class="col-sm-8"
+                                id="detailAppointmentStatus">—</dd>
+
+                            <dt class="col-sm-4">Date and time</dt>
+                            <dd class="col-sm-8"
+                                id="detailAppointmentTime">—</dd>
+
+                            <dt class="col-sm-4">Mode</dt>
+                            <dd class="col-sm-8"
+                                id="detailConsultationMode">—</dd>
+
+                            <dt class="col-sm-4">Fee</dt>
+                            <dd class="col-sm-8"
+                                id="detailConsultationFee">—</dd>
+
+                            <dt class="col-sm-4">Reason for visit</dt>
+                            <dd class="col-sm-8 text-break"
+                                id="detailReasonForVisit">—</dd>
+
+                            <dt class="col-sm-4">Cancellation reason</dt>
+                            <dd class="col-sm-8 text-break"
+                                id="detailCancellationReason">—</dd>
+                        </dl>
+                    </section>
+
+                    <hr>
+
+                    <section aria-labelledby="patientDetailsHeading">
+                        <h3 id="patientDetailsHeading"
+                            class="h6 mb-3">Patient details</h3>
+                        <dl class="row mb-0">
+                            <dt class="col-sm-4">Name</dt>
+                            <dd class="col-sm-8" id="detailPatientName">—</dd>
+
+                            <dt class="col-sm-4">Email</dt>
+                            <dd class="col-sm-8 text-break"
+                                id="detailPatientEmail">—</dd>
+
+                            <dt class="col-sm-4">Phone</dt>
+                            <dd class="col-sm-8" id="detailPatientPhone">—</dd>
+
+                            <dt class="col-sm-4">Date of birth</dt>
+                            <dd class="col-sm-8"
+                                id="detailPatientDateOfBirth">—</dd>
+
+                            <dt class="col-sm-4">Gender</dt>
+                            <dd class="col-sm-8" id="detailPatientGender">—</dd>
+
+                            <dt class="col-sm-4">Emergency contact</dt>
+                            <dd class="col-sm-8 text-break"
+                                id="detailPatientEmergencyContact">—</dd>
+                        </dl>
+                    </section>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button type="button"
+                        class="btn btn-outline-secondary"
+                        data-bs-dismiss="modal">
+                    Close
+                </button>
             </div>
         </div>
     </div>
