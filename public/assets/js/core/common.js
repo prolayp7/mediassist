@@ -1,23 +1,20 @@
-(function ($) {
+(function () {
     'use strict';
 
-    /**
-     * Update authenticated navigation.
-     */
     function updateNavigation(user) {
-        $('#loginNavLink').addClass('d-none');
-        $('#logoutButton').removeClass('d-none');
+        document.getElementById('loginNavLink')?.classList.add('d-none');
+        document.getElementById('logoutButton')?.classList.remove('d-none');
+
+        const userLabel = document.getElementById('navbarUser');
+        if (!userLabel) {
+            return;
+        }
 
         const firstName = user?.first_name || user?.name || 'Account';
-
-        $('#navbarUser')
-            .text(`Welcome, ${firstName}`)
-            .removeClass('d-none');
+        userLabel.textContent = `Welcome, ${firstName}`;
+        userLabel.classList.remove('d-none');
     }
 
-    /**
-     * Initialize authenticated navigation.
-     */
     function initializeAuthenticatedNavigation() {
         const publicPages = [
             '/login',
@@ -25,7 +22,6 @@
             '/forgot-password',
             '/reset-password'
         ];
-
         const currentPath =
             window.location.pathname.replace(/\/$/, '') || '/';
 
@@ -62,16 +58,15 @@
             });
     }
 
-    /**
-     * Initialize logout.
-     */
     function initializeLogout() {
-        $('#logoutButton').on('click', async function () {
-            const $button = $(this);
+        const button = document.getElementById('logoutButton');
+        if (!button) {
+            return;
+        }
 
-            $button
-                .prop('disabled', true)
-                .text('Logging out...');
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            button.textContent = 'Logging out...';
 
             try {
                 await MediAssistAPI.request('/auth/logout', {
@@ -79,44 +74,49 @@
                 });
 
                 window.location.replace('/login');
-
             } catch (error) {
                 if (error.status === 401) {
                     window.location.replace('/login');
                     return;
                 }
 
-                alert(error.message || 'Unable to log out. Please try again.');
-
-                $button
-                    .prop('disabled', false)
-                    .text('Logout');
+                console.error('Logout request failed.', error);
+                window.alert(
+                    error.message || 'Unable to log out. Please try again.'
+                );
+                button.disabled = false;
+                button.textContent = 'Logout';
             }
         });
     }
 
-    /**
-     * Initialize active sidebar navigation.
-     */
     function initializeActiveNavigation() {
         const currentPath =
             window.location.pathname.replace(/\/$/, '') || '/';
 
-        $('.app-sidebar .nav-link').each(function () {
-            const linkPath =
-                new URL(this.href).pathname.replace(/\/$/, '') || '/';
+        document.querySelectorAll('.app-sidebar .nav-link').forEach(link => {
+            const linkPath = new URL(link.href, window.location.origin)
+                .pathname
+                .replace(/\/$/, '') || '/';
 
             if (linkPath === currentPath) {
-                $(this).addClass('active');
-                $(this).attr('aria-current', 'page');
+                link.classList.add('active');
+                link.setAttribute('aria-current', 'page');
             }
         });
     }
 
-    $(document).ready(function () {
-        initializeAuthenticatedNavigation();
+    function initializeCommonPage() {
         initializeLogout();
+        initializeAuthenticatedNavigation();
         initializeActiveNavigation();
-    });
+    }
 
-})(jQuery);
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initializeCommonPage, {
+            once: true
+        });
+    } else {
+        initializeCommonPage();
+    }
+})();

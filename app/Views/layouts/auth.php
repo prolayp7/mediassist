@@ -6,6 +6,4 @@
         <?= $this->renderSection('content') ?>
     </main>
 
-    <?= $this->include('layouts/partials/scripts', [
-        'layoutScript' => 'assets/js/core/app.js',
-    ]) ?>
+    <?= $this->include('layouts/partials/scripts') ?>

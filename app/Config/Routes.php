@@ -37,6 +37,10 @@ $routes->get('doctors', 'Home::doctors', [
     'filter' => 'web-auth',
 ]);
 
+$routes->get('profile', 'Home::profile', [
+    'filter' => 'web-auth',
+]);
+
 // Consultation pages
 $routes->get('consultations', 'Home::consultations', [
     'filter' => 'web-auth',

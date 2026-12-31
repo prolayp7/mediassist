@@ -33,6 +33,23 @@ class Home extends BaseController
         ]);
     }
 
+    public function profile()
+    {
+        $userId = $this->request->getServer('AUTHENTICATED_USER_ID');
+        $authorizationService = new \App\Services\AuthorizationService();
+
+        if (
+            ! $userId ||
+            ! $authorizationService->hasRole((int) $userId, 'patient')
+        ) {
+            return redirect()->to('/');
+        }
+
+        return view('patient/profile', [
+            'title' => 'My Profile | MediAssist',
+        ]);
+    }
+
     public function index()
     {
         $userId = $this->request->getServer('AUTHENTICATED_USER_ID');

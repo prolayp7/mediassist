@@ -5,11 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f7f6f3">
     <title>Page not found | MediAssist</title>
+    <link
+        href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+        rel="stylesheet"
+    >
 
     <style>
         :root {
             color-scheme: light;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto,
+                "Helvetica Neue", "Noto Sans", "Liberation Sans", Arial, sans-serif;
             color: #2f3437;
             background: #f7f6f3;
         }
@@ -74,10 +79,8 @@
         .error-code {
             margin: 0 0 20px;
             color: #d4d8d7;
-            font-family: Georgia, "Times New Roman", serif;
             font-size: clamp(6rem, 19vw, 11rem);
-            font-weight: 400;
-            letter-spacing: -0.08em;
+            font-weight: 600;
             line-height: 0.8;
         }
 
@@ -85,10 +88,8 @@
             max-width: 600px;
             margin: 0;
             color: #202426;
-            font-family: Georgia, "Times New Roman", serif;
             font-size: clamp(2rem, 5vw, 3.25rem);
-            font-weight: 400;
-            letter-spacing: -0.04em;
+            font-weight: 500;
             line-height: 1.1;
         }
 
@@ -100,31 +101,6 @@
             line-height: 1.7;
         }
 
-        .home-link {
-            min-height: 44px;
-            display: inline-flex;
-            align-items: center;
-            padding: 0 17px;
-            border: 1px solid #202426;
-            border-radius: 5px;
-            background: #202426;
-            color: #fff;
-            font-size: 0.9rem;
-            font-weight: 550;
-            text-decoration: none;
-            transition: background-color 160ms ease, transform 160ms ease;
-        }
-
-        .home-link:hover {
-            background: #383e40;
-            color: #fff;
-        }
-
-        .home-link:active {
-            transform: scale(0.98);
-        }
-
-        .home-link:focus-visible,
         .brand:focus-visible {
             outline: 3px solid #8abdd8;
             outline-offset: 3px;
@@ -196,7 +172,7 @@
         <p class="description">
             The address may be incorrect, or the page may have moved.
         </p>
-        <a class="home-link" href="<?= base_url('/') ?>">Return to MediAssist</a>
+        <a class="btn btn-primary" href="<?= base_url('/') ?>">Return to MediAssist</a>
     </main>
 </body>
 </html>

@@ -59,14 +59,8 @@
                 </a>
             </div>
 
-            <div class="text-center mt-3">
-                <span class="text-muted small">
-                    MediAssist Healthcare Consultation Platform
-                </span>
-            </div>
-
             <div class="text-center mt-4">
-                <span class="text-muted small">New to MediAssist?</span>
+                <span class="text-muted small">Need consultation with MediAssist?</span>
                 <a href="<?= base_url('register') ?>" class="small">
                     Create Patient Account
                 </a>
