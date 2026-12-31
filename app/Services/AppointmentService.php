@@ -905,7 +905,7 @@ class AppointmentService
     /**
      * Return safe appointment fields for create and list responses.
      *
-     * These responses are used for authenticated patient operations.
+     * These responses are used for authenticated appointment operations.
      * Internal profile IDs and security-sensitive fields are excluded.
      */
     private function formatAppointmentResponse(
@@ -929,6 +929,7 @@ class AppointmentService
             'updated_at',
             'doctor_name',
             'doctor_qualification',
+            'patient_name',
         ];
 
         return array_intersect_key(

@@ -56,7 +56,7 @@
             <div class="row g-3">
 
                 <div class="col-md-4">
-                    <a href="<?= base_url('doctor/appointments') ?>"
+                    <a href="<?= base_url('doctor/consultations') ?>"
                        class="btn btn-outline-primary w-100 py-3">
                         My Appointments
                     </a>

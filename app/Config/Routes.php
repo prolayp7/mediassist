@@ -40,6 +40,13 @@ $routes->get('admin/consultations', 'Admin\Consultations::index', [
     ],
 ]);
 
+$routes->get('doctor/consultations', 'Doctor\Consultations::index', [
+    'filter' => [
+        'web-auth',
+        'permission:appointments.view',
+    ],
+]);
+
 $routes->get('doctors', 'Home::doctors', [
     'filter' => 'web-auth',
 ]);
