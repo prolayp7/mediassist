@@ -3,7 +3,8 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
-use App\Services\{AppointmentService,ConsultationCancellationService,SlotHoldService};
+use App\Models\AppointmentModel;
+use App\Services\{AuthorizationService,AppointmentService,ConsultationCancellationService,SlotHoldService};
 use CodeIgniter\HTTP\ResponseInterface;
 use App\Exceptions\IdempotencyConflictException;
 use DomainException;
@@ -135,6 +136,174 @@ class AppointmentController extends BaseController
 
             return $this->errorResponse(
                 'Unable to retrieve appointment.',
+                500
+            );
+        }
+    }
+
+    /**
+     * GET /api/v1/appointments/admin
+     *
+     * Retrieve a searchable, paginated appointment list for administrators.
+     */
+    public function adminAppointments(): ResponseInterface
+    {
+        try {
+            $actorUserId = $this->getActorUserId();
+            $authorizationService = new AuthorizationService();
+            if (
+                !$authorizationService->hasRole($actorUserId, 'admin')
+                && !$authorizationService->hasRole(
+                    $actorUserId,
+                    'super-admin'
+                )
+            ) {
+                return $this->errorResponse(
+                    'Administrator access is required.',
+                    403
+                );
+            }
+
+            $statusValue = $this->request->getGet('status');
+            if ($statusValue !== null && !is_string($statusValue)) {
+                throw new InvalidArgumentException(
+                    'Invalid status filter.'
+                );
+            }
+            $status = trim($statusValue ?? '');
+            if (
+                $status !== ''
+                && !in_array(
+                    $status,
+                    AppointmentModel::getAllowedStatuses(),
+                    true
+                )
+            ) {
+                throw new InvalidArgumentException(
+                    'Invalid status filter.'
+                );
+            }
+
+            $page = $this->getIntegerQueryParameter('page', 1);
+            $perPage = $this->getIntegerQueryParameter('perPage', 25);
+            if ($page < 1 || $perPage < 1 || $perPage > 100) {
+                throw new InvalidArgumentException(
+                    'Invalid pagination parameters.'
+                );
+            }
+
+            $searchValue = $this->request->getGet('search');
+            if ($searchValue !== null && !is_string($searchValue)) {
+                throw new InvalidArgumentException(
+                    'Invalid search query.'
+                );
+            }
+            $search = substr(trim($searchValue ?? ''), 0, 100);
+            $db = db_connect();
+
+            $buildQuery = static function () use (
+                $db,
+                $status,
+                $search
+            ) {
+                $query = $db->table('appointments')
+                    ->join(
+                        'patient_profiles',
+                        'patient_profiles.id = appointments.patient_profile_id',
+                        'inner'
+                    )
+                    ->join(
+                        'users AS patient_users',
+                        'patient_users.id = patient_profiles.user_id',
+                        'inner'
+                    )
+                    ->join(
+                        'doctor_profiles',
+                        'doctor_profiles.id = appointments.doctor_profile_id',
+                        'inner'
+                    )
+                    ->join(
+                        'users AS doctor_users',
+                        'doctor_users.id = doctor_profiles.user_id',
+                        'inner'
+                    );
+
+                if ($status !== '') {
+                    $query->where('appointments.status', $status);
+                }
+
+                if ($search !== '') {
+                    $query->groupStart()
+                        ->like(
+                            'appointments.appointment_number',
+                            $search
+                        )
+                        ->orLike('patient_users.name', $search)
+                        ->orLike('patient_users.email', $search)
+                        ->orLike('doctor_users.name', $search)
+                        ->groupEnd();
+                }
+
+                return $query;
+            };
+
+            $totalResult = $buildQuery()
+                ->select(
+                    'COUNT(DISTINCT appointments.id) AS total',
+                    false
+                )
+                ->get()
+                ->getRowArray();
+            $total = (int) $totalResult['total'];
+            $totalPages = (int) ceil($total / $perPage);
+            $page = min($page, max(1, $totalPages));
+
+            $appointments = $buildQuery()
+                ->select([
+                    'appointments.id',
+                    'appointments.appointment_number',
+                    'appointments.status',
+                    'appointments.scheduled_start_at',
+                    'appointments.scheduled_end_at',
+                    'appointments.timezone',
+                    'appointments.consultation_mode',
+                    'appointments.consultation_fee',
+                    'appointments.created_at',
+                    'patient_users.name AS patient_name',
+                    'patient_users.email AS patient_email',
+                    'doctor_users.name AS doctor_name',
+                    'doctor_profiles.qualification AS doctor_qualification',
+                ])
+                ->orderBy('appointments.scheduled_start_at', 'DESC')
+                ->orderBy('appointments.id', 'DESC')
+                ->limit($perPage, ($page - 1) * $perPage)
+                ->get()
+                ->getResultArray();
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Consultations retrieved successfully.',
+                'data' => $appointments,
+                'meta' => [
+                    'pagination' => [
+                        'current_page' => $page,
+                        'per_page' => $perPage,
+                        'total' => $total,
+                        'total_pages' => $totalPages,
+                    ],
+                ],
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return $this->errorResponse($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            log_message(
+                'error',
+                '[AppointmentController::adminAppointments] {message}',
+                ['message' => $e->getMessage()]
+            );
+
+            return $this->errorResponse(
+                'Unable to retrieve consultations.',
                 500
             );
         }

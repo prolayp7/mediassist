@@ -33,6 +33,13 @@ $routes->get('admin/doctors', 'Admin\Doctors::index', [
     ],
 ]);
 
+$routes->get('admin/consultations', 'Admin\Consultations::index', [
+    'filter' => [
+        'web-auth',
+        'permission:appointments.view',
+    ],
+]);
+
 $routes->get('doctors', 'Home::doctors', [
     'filter' => 'web-auth',
 ]);
@@ -413,6 +420,14 @@ $routes->group('api/v1', [
             'filter' => [
                 'auth',
                 'csrf-protection',
+            ],
+        ]);
+
+        // Administrator consultation list.
+        $routes->get('admin', 'AppointmentController::adminAppointments', [
+            'filter' => [
+                'auth',
+                'permission:appointments.view',
             ],
         ]);
 

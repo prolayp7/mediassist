@@ -83,7 +83,7 @@
                 </div>
 
                 <div class="col-md-3">
-                    <a href="<?= base_url('admin/appointments') ?>"
+                    <a href="<?= base_url('admin/consultations') ?>"
                        class="btn btn-outline-primary w-100 py-3">
                         Manage Appointments
                     </a>

@@ -125,6 +125,14 @@ $currentPath = trim(service('request')->getUri()->getPath(), '/');
             </li>
 
             <li class="nav-item">
+                <a href="<?= base_url('admin/consultations') ?>"
+                   class="nav-link <?= str_starts_with($currentPath, 'admin/consultations') ? 'active' : '' ?>">
+                    <i class="bi bi-calendar-check me-2"></i>
+                    Consultations
+                </a>
+            </li>
+
+            <li class="nav-item">
                 <a href="<?= base_url('admin/roles') ?>"
                    class="nav-link <?= str_starts_with($currentPath, 'admin/roles') ? 'active' : '' ?>">
                     <i class="bi bi-shield-lock me-2"></i>
@@ -132,13 +140,7 @@ $currentPath = trim(service('request')->getUri()->getPath(), '/');
                 </a>
             </li>
 
-            <li class="nav-item">
-                <a href="<?= base_url('admin/consultations') ?>"
-                   class="nav-link <?= str_starts_with($currentPath, 'admin/consultations') ? 'active' : '' ?>">
-                    <i class="bi bi-calendar-check me-2"></i>
-                    Consultations
-                </a>
-            </li>
+            
 
         <?php endif; ?>
 
