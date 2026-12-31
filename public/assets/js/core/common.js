@@ -33,15 +33,32 @@
             return;
         }
 
-        MediAssistAPI.request('/auth/me')
+        MediAssistAPI.request('/auth/session')
             .then(response => {
-                const user = response.data?.user || response.data || {};
+                if (!response.authenticated) {
+                    window.location.replace('/login');
+                    return;
+                }
+
+                const user = response.data?.user;
+                if (!user || typeof user !== 'object') {
+                    throw new Error(
+                        'Authenticated session did not include user data.'
+                    );
+                }
+
                 updateNavigation(user);
             })
             .catch(error => {
                 if (error.status === 401) {
                     window.location.replace('/login');
+                    return;
                 }
+
+                console.error(
+                    'Unable to initialize authenticated navigation.',
+                    error
+                );
             });
     }
 
