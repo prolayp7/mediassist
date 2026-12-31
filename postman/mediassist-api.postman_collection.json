@@ -1,0 +1,562 @@
+{
+  "info": {
+    "_postman_id": "a60711bd-a090-4818-978c-bce3b55a734d",
+    "name": "MediAssist API v1",
+    "description": "Postman collection for the MediAssist CodeIgniter API. Configure baseUrl and origin for your local server; origin must be listed in MEDIASSIST_ALLOWED_ORIGINS. Run Auth > Get CSRF Token before requests protected by CSRF. Login stores access_token for Bearer authentication; Postman's cookie jar retains the refresh-token cookie.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.request.headers.upsert({ key: 'Origin', value: pm.collectionVariables.get('origin') || 'http://localhost:8080' });",
+          "pm.request.headers.upsert({ key: 'X-CSRF-Token', value: pm.collectionVariables.get('csrfToken') || '' });"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
+    { "key": "origin", "value": "http://localhost:8080", "type": "string" },
+    { "key": "accessToken", "value": "", "type": "string" },
+    { "key": "csrfToken", "value": "", "type": "string" },
+    { "key": "mcpServiceKey", "value": "", "type": "string" },
+    { "key": "mcpToken", "value": "", "type": "string" },
+    { "key": "stripeSignature", "value": "", "type": "string" },
+    { "key": "userId", "value": "1", "type": "string" },
+    { "key": "patientId", "value": "1", "type": "string" },
+    { "key": "doctorId", "value": "1", "type": "string" },
+    { "key": "appointmentId", "value": "1", "type": "string" },
+    { "key": "availabilitySlotId", "value": "1", "type": "string" },
+    { "key": "date", "value": "2030-01-15", "type": "string" },
+    { "key": "resetToken", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Get CSRF Token",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/auth/csrf",
+            "description": "Bootstrap the CSRF cookie and token. The configured Origin must be allowed by MEDIASSIST_ALLOWED_ORIGINS."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.csrf_token) pm.collectionVariables.set('csrfToken', body.csrf_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Check Email Availability",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/auth/email-availability?email=patient@example.test"
+          }
+        },
+        {
+          "name": "Register Patient",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "first_name", "value": "Taylor" },
+                { "key": "last_name", "value": "Patient" },
+                { "key": "email", "value": "patient@example.test" },
+                { "key": "date_of_birth", "value": "1990-01-15" },
+                { "key": "gender", "value": "other" },
+                { "key": "address", "value": "100 Example Street" },
+                { "key": "password", "value": "ChangeMe123!Secure" },
+                { "key": "confirm_password", "value": "ChangeMe123!Secure" }
+              ]
+            },
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "description": "Registration requires a valid CSRF token. Optional profile_picture can be sent as multipart/form-data instead."
+          }
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"patient@example.test\",\n  \"password\": \"ChangeMe123!Secure\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "description": "Run Get CSRF Token first. The returned access_token is saved for collection Bearer auth."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.access_token) pm.collectionVariables.set('accessToken', body.data.access_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Session Status",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/auth/session" }
+        },
+        {
+          "name": "Refresh Token",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/auth/refresh",
+            "description": "Uses the refresh-token cookie returned by Login."
+          }
+        },
+        {
+          "name": "Logout",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/auth/logout" }
+        },
+        {
+          "name": "Forgot Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"patient@example.test\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/forgot-password"
+          }
+        },
+        {
+          "name": "Reset Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{resetToken}}\",\n  \"new_password\": \"ChangeMe123!Secure\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/reset-password"
+          }
+        },
+        {
+          "name": "Change Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"current_password\": \"ChangeMe123!Secure\",\n  \"new_password\": \"NewChangeMe123!Secure\",\n  \"new_password_confirmation\": \"NewChangeMe123!Secure\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/change-password"
+          }
+        },
+        {
+          "name": "Current User",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/auth/me" }
+        },
+        {
+          "name": "Issue MCP Token",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/auth/mcp-token",
+            "description": "Requires a MediAssist Bearer access token."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.data && body.data.access_token) pm.collectionVariables.set('mcpToken', body.data.access_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Introspect MCP Token",
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-MCP-Service-Key", "value": "{{mcpServiceKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{mcpToken}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/mcp-introspect",
+            "description": "Set mcpServiceKey to the service key configured by the server operator."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Patients",
+      "item": [
+        { "name": "List Patients", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/patients?page=1&perPage=10&search=&status=active&sort=created_at&order=desc" } },
+        { "name": "Export Patients - Excel", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/patients/export/excel" } },
+        { "name": "Export Patients - PDF", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/patients/export/pdf" } },
+        { "name": "Get Patient Picture", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/patients/{{patientId}}/picture" } },
+        { "name": "Get My Picture", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/patients/me/picture" } },
+        {
+          "name": "Update My Picture",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [{ "key": "profile_picture", "type": "file", "src": "" }]
+            },
+            "url": "{{baseUrl}}/api/v1/patients/me/picture",
+            "description": "Select a local image file for profile_picture. Do not manually set Content-Type; Postman adds the multipart boundary."
+          }
+        },
+        { "name": "Get My Patient Profile", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/patients/me" } },
+        {
+          "name": "Update My Patient Profile",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"date_of_birth\": \"1990-01-15\",\n  \"gender\": \"other\",\n  \"emergency_contact_name\": \"Alex Example\",\n  \"emergency_contact_phone\": \"+15555550100\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/patients/me"
+          }
+        },
+        {
+          "name": "Create Patient Profile",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 1,\n  \"date_of_birth\": \"1990-01-15\",\n  \"gender\": \"other\",\n  \"emergency_contact_name\": \"Alex Example\",\n  \"emergency_contact_phone\": \"+15555550100\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/patients"
+          }
+        },
+        { "name": "Get Patient", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/patients/{{patientId}}" } },
+        {
+          "name": "Update Patient",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"date_of_birth\": \"1990-01-15\",\n  \"gender\": \"other\",\n  \"emergency_contact_name\": \"Alex Example\",\n  \"emergency_contact_phone\": \"+15555550100\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/patients/{{patientId}}"
+          }
+        },
+        { "name": "Soft Delete Patient", "request": { "method": "DELETE", "url": "{{baseUrl}}/api/v1/patients/{{patientId}}" } },
+        { "name": "Restore Patient", "request": { "method": "PATCH", "url": "{{baseUrl}}/api/v1/patients/{{patientId}}/restore" } }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        { "name": "List Users", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/users?page=1&per_page=20" } },
+        { "name": "Get User", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/users/{{userId}}" } },
+        {
+          "name": "Create User",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Example User\",\n  \"email\": \"user@example.test\",\n  \"password\": \"ChangeMe123!Secure\",\n  \"phone\": \"+15555550100\",\n  \"roles\": []\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/users"
+          }
+        },
+        {
+          "name": "Update User",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Example User\",\n  \"phone\": \"+15555550100\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/users/{{userId}}"
+          }
+        },
+        { "name": "Deactivate User", "request": { "method": "PATCH", "url": "{{baseUrl}}/api/v1/users/{{userId}}/deactivate" } },
+        {
+          "name": "Update User Roles",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"roles\": [\"patient\"]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/users/{{userId}}/roles"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Doctors",
+      "item": [
+        { "name": "Get My Doctor Profile", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/doctors/me" } },
+        {
+          "name": "Update My Doctor Profile",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"qualification\": \"MD\",\n  \"experience_years\": 8,\n  \"consultation_fee\": 75,\n  \"bio\": \"Profile biography\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/doctors/me"
+          }
+        },
+        { "name": "Get My Picture", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/doctors/me/picture" } },
+        {
+          "name": "Update My Picture",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [{ "key": "profile_picture", "type": "file", "src": "" }]
+            },
+            "url": "{{baseUrl}}/api/v1/doctors/me/picture",
+            "description": "Select a local image file for profile_picture. Postman supplies the multipart Content-Type boundary."
+          }
+        },
+        { "name": "Doctor Directory", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/doctors/directory?page=1&perPage=12&search=&specialization=&sort=name&order=asc" } },
+        { "name": "Get Doctor Picture", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/doctors/{{doctorId}}/picture" } },
+        { "name": "Get Available Slots", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/doctors/{{doctorId}}/availability/slots?date={{date}}" } },
+        { "name": "List Doctors", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/doctors?page=1&perPage=10&search=&status=active" } },
+        { "name": "Export Doctors - Excel", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/doctors/export/excel" } },
+        { "name": "Export Doctors - PDF", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/doctors/export/pdf" } },
+        {
+          "name": "Create Doctor",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Dr. Example\",\n  \"email\": \"doctor@example.test\",\n  \"password\": \"ChangeMe123!Secure\",\n  \"phone\": \"+15555550101\",\n  \"registration_number\": \"REG-EXAMPLE-001\",\n  \"qualification\": \"MD\",\n  \"experience_years\": 8,\n  \"consultation_fee\": 75,\n  \"bio\": \"Doctor biography\",\n  \"specialization_ids\": []\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/doctors"
+          }
+        },
+        { "name": "Get Doctor", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/doctors/{{doctorId}}" } },
+        {
+          "name": "Update Doctor",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"qualification\": \"MD\",\n  \"experience_years\": 9,\n  \"consultation_fee\": 80,\n  \"bio\": \"Updated biography\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/doctors/{{doctorId}}"
+          }
+        },
+        {
+          "name": "Update Doctor Verification",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"verification_status\": \"verified\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/doctors/{{doctorId}}/verification"
+          }
+        },
+        {
+          "name": "Update Doctor Specializations",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"specialization_ids\": []\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/doctors/{{doctorId}}/specializations"
+          }
+        },
+        { "name": "Soft Delete Doctor", "request": { "method": "DELETE", "url": "{{baseUrl}}/api/v1/doctors/{{doctorId}}" } },
+        { "name": "Restore Doctor", "request": { "method": "PATCH", "url": "{{baseUrl}}/api/v1/doctors/{{doctorId}}/restore" } }
+      ]
+    },
+    {
+      "name": "Doctor Availability",
+      "item": [
+        {
+          "name": "Get Availability Settings",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/doctors/availability/settings" }
+        },
+        {
+          "name": "Update Availability Settings",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"timezone\": \"America/New_York\",\n  \"appointment_duration_minutes\": 30,\n  \"buffer_minutes\": 10,\n  \"is_active\": true\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/doctors/availability/settings"
+          }
+        },
+        {
+          "name": "Get Weekly Availability",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/doctors/availability/weekly" }
+        },
+        {
+          "name": "Replace Weekly Availability",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"periods\": [\n    { \"day_of_week\": 1, \"start_time\": \"09:00\", \"end_time\": \"17:00\" },\n    { \"day_of_week\": 2, \"start_time\": \"09:00\", \"end_time\": \"17:00\" }\n  ]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/doctors/availability/weekly",
+            "description": "Replaces the current weekly schedule. day_of_week uses 0-6."
+          }
+        },
+        {
+          "name": "Get Availability Exceptions",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/doctors/availability/exceptions?date={{date}}" }
+        },
+        {
+          "name": "Replace Availability Exceptions",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"exceptions\": [\n    { \"date\": \"{{date}}\", \"start_time\": \"12:00\", \"end_time\": \"14:00\" }\n  ]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/doctors/availability/exceptions?date={{date}}",
+            "description": "An exception with null start_time and end_time represents a full-day closure."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Appointments",
+      "item": [
+        {
+          "name": "Hold Slot and Create Payment Intent",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"availability_slot_id\": {{availabilitySlotId}},\n  \"consultation_mode\": \"in_person\",\n  \"idempotency_key\": \"booking_{{$timestamp}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/appointments/hold",
+            "description": "Patient-only booking. The server prices the hold; use the returned payment details to complete payment."
+          }
+        },
+        {
+          "name": "Create Appointment (Hold Alias)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"availability_slot_id\": {{availabilitySlotId}},\n  \"consultation_mode\": \"in_person\",\n  \"idempotency_key\": \"booking_{{$timestamp}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/appointments"
+          }
+        },
+        { "name": "List Admin Appointments", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/appointments/admin?page=1&perPage=25&status=&search=" } },
+        { "name": "List My Patient Appointments", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/appointments/patient/me?status=&limit=20&offset=0" } },
+        { "name": "List My Doctor Appointments", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/appointments/doctor/me?status=&limit=20&offset=0" } },
+        { "name": "Get Appointment", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/appointments/{{appointmentId}}" } },
+        {
+          "name": "Update Appointment Status",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"cancelled\",\n  \"reason\": \"Schedule change\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/appointments/{{appointmentId}}/status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Webhooks",
+      "item": [
+        {
+          "name": "Stripe Webhook",
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Stripe-Signature", "value": "{{stripeSignature}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"evt_replace_with_stripe_event_id\",\n  \"object\": \"event\",\n  \"type\": \"payment_intent.succeeded\",\n  \"data\": { \"object\": { \"id\": \"pi_replace_with_payment_intent_id\" } }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/webhooks/stripe",
+            "description": "Stripe signature verification requires the exact raw payload and a valid webhook signature. For local testing use Stripe CLI forwarding and events rather than sending this placeholder body."
+          }
+        }
+      ]
+    }
+  ]
+}

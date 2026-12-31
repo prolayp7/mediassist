@@ -58,9 +58,15 @@ class AuthenticationFilter implements FilterInterface
             return $this->unauthorized();
         }
 
-        // Validate signature, issuer, audience and expiration.
+        // Validate normal MediAssist access token first.
         $claims = $this->jwtService->validateAccessToken($token);
 
+        // If it is not a normal access token, try delegated MCP token.
+        if ($claims === null) {
+            $claims = $this->jwtService->validateMcpAccessToken($token);
+        }
+
+        // Reject tokens that fail both validation methods.
         if ($claims === null) {
             return $this->unauthorized();
         }
