@@ -270,6 +270,202 @@ class StripePaymentService
         return (string) $intent->status;
     }
 
+
+    /**
+     * Retrieve secure checkout details for an authenticated patient's appointment.
+     *
+     * This method never creates a new PaymentIntent.
+     *
+     * @return array<string, mixed>
+     */
+    public function getCheckoutDetails(
+        int $appointmentId,
+        int $actorUserId
+    ): array {
+        if ($appointmentId <= 0 || $actorUserId <= 0) {
+            throw new DomainException('Invalid checkout request.');
+        }
+
+        // Verify appointment ownership and payment eligibility.
+        $payment = $this->db->query(
+            'SELECT
+                p.id AS payment_id,
+                p.provider,
+                p.stripe_payment_intent_id,
+                p.amount_minor,
+                p.currency,
+                p.status AS payment_status,
+                a.id AS appointment_id,
+                a.appointment_number,
+                a.status AS appointment_status,
+                pp.user_id AS patient_user_id,
+                s.status AS slot_status,
+                s.hold_expires_at
+            FROM appointments a
+            INNER JOIN patient_profiles pp
+                ON pp.id = a.patient_profile_id
+            INNER JOIN payments p
+                ON p.appointment_id = a.id
+            INNER JOIN availability_slots s
+                ON s.id = a.availability_slot_id
+            WHERE a.id = ?
+            LIMIT 1',
+            [$appointmentId]
+        )->getRowArray();
+
+        if (
+            $payment === null
+            || (int) $payment['patient_user_id'] !== $actorUserId
+        ) {
+            throw new DomainException('Appointment not found.');
+        }
+
+        if (
+            $payment['appointment_status'] !== 'pending_payment'
+            || $payment['slot_status'] !== 'held'
+            || $payment['hold_expires_at'] === null
+            || strtotime($payment['hold_expires_at'] . ' UTC') <= time()
+        ) {
+            throw new DomainException(
+                'This appointment payment hold has expired or is no longer available.'
+            );
+        }
+
+        if (
+            $payment['provider'] !== 'stripe'
+            || !is_string($payment['stripe_payment_intent_id'])
+            || trim($payment['stripe_payment_intent_id']) === ''
+        ) {
+            throw new DomainException(
+                'No valid Stripe payment is available for this appointment.'
+            );
+        }
+
+        if (in_array(
+            $payment['payment_status'],
+            [
+                PaymentModel::STATUS_SUCCEEDED,
+                PaymentModel::STATUS_REFUNDED,
+                PaymentModel::STATUS_CANCELLED,
+            ],
+            true
+        )) {
+            throw new DomainException(
+                'This payment can no longer be processed.'
+            );
+        }
+
+        // Retrieve the existing PaymentIntent from Stripe.
+        try {
+            $intent = $this->stripe()->paymentIntents->retrieve(
+                $payment['stripe_payment_intent_id']
+            );
+        } catch (ApiErrorException $e) {
+            log_message(
+                'error',
+                'Stripe checkout retrieval failed for appointment {appointmentId}.',
+                ['appointmentId' => $appointmentId]
+            );
+
+            throw new RuntimeException(
+                'Unable to retrieve checkout details. Please try again.',
+                0,
+                $e
+            );
+        }
+
+        // Verify that the PaymentIntent belongs to this exact payment.
+        if (
+            (int) $intent->amount !== (int) $payment['amount_minor']
+            || strtolower((string) $intent->currency)
+                !== strtolower((string) $payment['currency'])
+            || (string) ($intent->metadata->payment_id ?? '')
+                !== (string) $payment['payment_id']
+            || (string) ($intent->metadata->appointment_id ?? '')
+                !== (string) $appointmentId
+        ) {
+            throw new RuntimeException(
+                'Stripe payment details could not be verified.'
+            );
+        }
+
+        // Do not reopen completed, canceled or processing payments.
+        if (!in_array(
+            $intent->status,
+            [
+                'requires_payment_method',
+                'requires_action',
+                'requires_confirmation',
+            ],
+            true
+        )) {
+            throw new DomainException(
+                'This payment is not currently available for checkout.'
+            );
+        }
+
+        if (
+            !is_string($intent->client_secret)
+            || $intent->client_secret === ''
+        ) {
+            throw new RuntimeException(
+                'Stripe checkout credentials are unavailable.'
+            );
+        }
+
+        // Recheck the hold after the external Stripe request.
+        $currentState = $this->db->query(
+            'SELECT
+                a.status AS appointment_status,
+                s.status AS slot_status,
+                s.hold_expires_at
+            FROM appointments a
+            INNER JOIN patient_profiles pp
+                ON pp.id = a.patient_profile_id
+            INNER JOIN availability_slots s
+                ON s.id = a.availability_slot_id
+            WHERE a.id = ?
+                AND pp.user_id = ?
+            LIMIT 1',
+            [$appointmentId, $actorUserId]
+        )->getRowArray();
+
+        if (
+            $currentState === null
+            || $currentState['appointment_status'] !== 'pending_payment'
+            || $currentState['slot_status'] !== 'held'
+            || $currentState['hold_expires_at'] === null
+            || strtotime($currentState['hold_expires_at'] . ' UTC') <= time()
+        ) {
+            throw new DomainException(
+                'This appointment payment hold has expired. Choose another slot.'
+            );
+        }
+
+        $publishableKey = env('STRIPE_PUBLISHABLE_KEY');
+
+        if (
+            !is_string($publishableKey)
+            || !str_starts_with($publishableKey, 'pk_test_')
+        ) {
+            throw new RuntimeException(
+                'Stripe test publishable key is not configured.'
+            );
+        }
+
+        // Return only the information required by the trusted payment frontend.
+        return [
+            'appointment_id' => (int) $payment['appointment_id'],
+            'appointment_number' => $payment['appointment_number'],
+            'client_secret' => $intent->client_secret,
+            'publishable_key' => $publishableKey,
+            'amount_minor' => (int) $payment['amount_minor'],
+            'currency' => strtoupper($payment['currency']),
+            'status' => $this->localStatusForStripeIntent($intent->status),
+            'hold_expires_at' => $currentState['hold_expires_at'],
+        ];
+    }
+
     /**
      * Create an idempotent full refund for the server-calculated amount.
      *

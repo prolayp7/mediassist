@@ -8,17 +8,19 @@ class DatabaseSeeder extends Seeder
 {
     public function run()
     {
-        $this->call('RoleSeeder');
+        // $this->call('RoleSeeder');
 
-        $this->call('PermissionSeeder');
+        // $this->call('PermissionSeeder');
 
-        $this->call('RolePermissionSeeder');
+        // $this->call('RolePermissionSeeder');
 
-        $this->call('UserSeeder');
+        // $this->call('UserSeeder');
 
-        $this->call('DoctorSeeder');
+        // $this->call('DoctorSeeder');
 
-        $this->call('DoctorAvailabilitySeeder');
+        // $this->call('DoctorAvailabilitySeeder');
+
+        $this->call('FutureDoctorAvailabilitySeeder');
 
         $this->call('PatientSeeder');
     }

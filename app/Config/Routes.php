@@ -171,6 +171,22 @@ $routes->group('api/v1', [
     );
 
     // --------------------------------------------------------
+    // PAYMENT ROUTES
+    // --------------------------------------------------------
+
+    // Authenticated patient checkout details for an appointment.
+    // The controller verifies appointment ownership and payment eligibility.
+    $routes->group('payments', [
+        'filter' => 'auth',
+    ], static function ($routes) {
+
+        $routes->get(
+            'appointments/(:num)/checkout',
+            'PaymentController::appointmentCheckout/$1'
+        );
+    });
+
+    // --------------------------------------------------------
     // PATIENT ROUTES
     // --------------------------------------------------------
 
