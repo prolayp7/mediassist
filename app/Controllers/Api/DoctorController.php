@@ -93,7 +93,6 @@ class DoctorController extends BaseController
             $allowedFields = [
                 'qualification',
                 'experience_years',
-                'consultation_fee',
                 'bio',
             ];
             if (
@@ -133,18 +132,6 @@ class DoctorController extends BaseController
             ) {
                 return $this->errorResponse(
                     'Experience years must be a whole number.',
-                    422
-                );
-            }
-
-            if (
-                array_key_exists('consultation_fee', $data)
-                && ! is_int($data['consultation_fee'])
-                && ! is_float($data['consultation_fee'])
-                && ! is_string($data['consultation_fee'])
-            ) {
-                return $this->errorResponse(
-                    'Consultation fee must be a valid amount.',
                     422
                 );
             }
@@ -1462,7 +1449,6 @@ class DoctorController extends BaseController
                 'registration_number' => $doctor['registration_number'] ?? null,
                 'qualification' => $doctor['qualification'] ?? null,
                 'experience_years' => (int) ($doctor['experience_years'] ?? 0),
-                'consultation_fee' => $doctor['consultation_fee'] ?? null,
                 'bio' => $doctor['bio'] ?? null,
                 'has_profile_picture' => ! empty($doctor['profile_picture']),
                 'verification_status' => $doctor['verification_status'] ?? null,

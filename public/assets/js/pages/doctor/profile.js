@@ -155,8 +155,6 @@
             doctor.qualification || '';
         document.getElementById('doctorExperienceYears').value =
             doctor.experience_years ?? 0;
-        document.getElementById('doctorConsultationFee').value =
-            doctor.consultation_fee ?? 0;
         document.getElementById('doctorBio').value = doctor.bio || '';
     }
 
@@ -265,9 +263,6 @@
             experience_years: Number(
                 document.getElementById('doctorExperienceYears').value
             ),
-            consultation_fee: document.getElementById(
-                'doctorConsultationFee'
-            ).value,
             bio: document.getElementById('doctorBio').value.trim() || null
         };
 
@@ -384,12 +379,6 @@
                 digits: true,
                 range: [0, 100]
             },
-            consultation_fee: {
-                required: true,
-                number: true,
-                min: 0,
-                max: 99999999.99
-            },
             bio: {
                 maxlength: 10000
             }
@@ -403,12 +392,6 @@
                 required: 'Enter your years of experience.',
                 digits: 'Enter a whole number.',
                 range: 'Enter a value from 0 to 100.'
-            },
-            consultation_fee: {
-                required: 'Enter your consultation fee.',
-                number: 'Enter a valid amount.',
-                min: 'The consultation fee cannot be negative.',
-                max: 'The consultation fee is too high.'
             },
             bio: {
                 maxlength: 'Biography cannot exceed 10000 characters.'

@@ -291,19 +291,6 @@
                                        required>
                             </div>
 
-                            <div class="col-md-6">
-                                <label for="doctorConsultationFee"
-                                       class="form-label">Consultation fee</label>
-                                <input type="number"
-                                       class="form-control"
-                                       id="doctorConsultationFee"
-                                       name="consultation_fee"
-                                       min="0"
-                                       max="99999999.99"
-                                       step="0.01"
-                                       required>
-                            </div>
-
                             <div class="col-12">
                                 <label for="doctorBio"
                                        class="form-label">Professional biography</label>
