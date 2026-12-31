@@ -3,6 +3,7 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
+use App\Models\DoctorProfileModel;
 use App\Services\{AvailabilitySlotPublishingService,DoctorAvailabilityService};
 use CodeIgniter\HTTP\ResponseInterface;
 use InvalidArgumentException;
@@ -56,6 +57,34 @@ class DoctorAvailabilityController extends BaseController
         }
 
         return (int) $userId;
+    }
+
+    private function authenticatedDoctorProfileId(): int
+    {
+        $profile = (new DoctorProfileModel())->findByUserId(
+            $this->authenticatedUserId()
+        );
+
+        if ($profile === null) {
+            throw new ResourceNotFoundException(
+                'Doctor profile not found.'
+            );
+        }
+
+        return (int) $profile['id'];
+    }
+
+    private function requestedExceptionDate(): string
+    {
+        $date = $this->request->getGet('date');
+
+        if (!is_string($date) || trim($date) === '') {
+            throw new InvalidArgumentException(
+                'An exception date is required.'
+            );
+        }
+
+        return $date;
     }
 
     /**
@@ -171,8 +200,19 @@ class DoctorAvailabilityController extends BaseController
     }
 
     /**
-     * PUT /api/v1/doctors/{id}/availability/settings
+     * PUT /api/v1/doctors/availability/settings
      */
+    public function updateSettings()
+    {
+        try {
+            return $this->saveSettings(
+                (string) $this->authenticatedDoctorProfileId()
+            );
+        } catch (Throwable $e) {
+            return $this->handleException($e);
+        }
+    }
+
     public function saveSettings(string $id)
     {
         try {
@@ -190,21 +230,23 @@ class DoctorAvailabilityController extends BaseController
             );
 
             return $this->successResponse(
-                'Doctor availability settings saved successfully.',
-                $result
+                $result,
+                'Doctor availability settings saved successfully.'
             );
         } catch (Throwable $e) {
             return $this->handleException($e);
         }
     }
     
-     /**
-     * GET /api/v1/doctors/{id}/availability/settings
+    /**
+     * GET /api/v1/doctors/availability/settings
      */
-    public function getSettings(string $id)
+    public function getSettings(?string $id = null)
     {
         try {
-            $doctorProfileId = $this->validateDoctorProfileId($id);
+            $doctorProfileId = $id === null
+                ? $this->authenticatedDoctorProfileId()
+                : $this->validateDoctorProfileId($id);
             $actorUserId = $this->authenticatedUserId();
 
             $result = $this->availability()->getSettings(
@@ -213,8 +255,8 @@ class DoctorAvailabilityController extends BaseController
             );
 
             return $this->successResponse(
-                'Doctor availability settings retrieved successfully.',
-                $result
+                $result,
+                'Doctor availability settings retrieved successfully.'
             );
         } catch (Throwable $e) {
             return $this->handleException($e);
@@ -224,8 +266,19 @@ class DoctorAvailabilityController extends BaseController
    
 
     /**
-     * PUT /api/v1/doctors/{id}/availability/weekly
+     * PUT /api/v1/doctors/availability/weekly
      */
+    public function updateWeekly()
+    {
+        try {
+            return $this->replaceWeeklyAvailability(
+                (string) $this->authenticatedDoctorProfileId()
+            );
+        } catch (Throwable $e) {
+            return $this->handleException($e);
+        }
+    }
+
     public function replaceWeeklyAvailability(string $id)
     {
         try {
@@ -248,8 +301,8 @@ class DoctorAvailabilityController extends BaseController
             );
 
             return $this->successResponse(
-                'Weekly availability replaced successfully.',
-                $result
+                $result,
+                'Weekly availability replaced successfully.'
             );
         } catch (Throwable $e) {
             return $this->handleException($e);
@@ -257,8 +310,27 @@ class DoctorAvailabilityController extends BaseController
     }
 
     /**
-     * GET /api/v1/doctors/{id}/availability/weekly
+     * GET /api/v1/doctors/availability/weekly
      */
+    public function getWeekly()
+    {
+        try {
+            $doctorProfileId = $this->authenticatedDoctorProfileId();
+            $actorUserId = $this->authenticatedUserId();
+            $result = $this->availability()->getWeeklyAvailability(
+                $doctorProfileId,
+                $actorUserId
+            );
+
+            return $this->successResponse(
+                $result,
+                'Weekly availability retrieved successfully.'
+            );
+        } catch (Throwable $e) {
+            return $this->handleException($e);
+        }
+    }
+
     public function getWeeklyAvailability(string $id)
     {
         try {
@@ -271,8 +343,8 @@ class DoctorAvailabilityController extends BaseController
             );
 
             return $this->successResponse(
-                'Weekly availability retrieved successfully.',
-                $result
+                $result,
+                'Weekly availability retrieved successfully.'
             );
         } catch (Throwable $e) {
             return $this->handleException($e);
@@ -280,8 +352,20 @@ class DoctorAvailabilityController extends BaseController
     }
 
     /**
-     * PUT /api/v1/doctors/{id}/availability/exceptions/{date}
+     * PUT /api/v1/doctors/availability/exceptions?date=YYYY-MM-DD
      */
+    public function updateExceptions()
+    {
+        try {
+            return $this->replaceDateExceptions(
+                (string) $this->authenticatedDoctorProfileId(),
+                $this->requestedExceptionDate()
+            );
+        } catch (Throwable $e) {
+            return $this->handleException($e);
+        }
+    }
+
     public function replaceDateExceptions(
         string $id,
         string $date
@@ -309,8 +393,8 @@ class DoctorAvailabilityController extends BaseController
             );
 
             return $this->successResponse(
-                'Date-specific availability exceptions replaced successfully.',
-                $result
+                $result,
+                'Date-specific availability exceptions replaced successfully.'
             );
         } catch (Throwable $e) {
             return $this->handleException($e);
@@ -318,8 +402,28 @@ class DoctorAvailabilityController extends BaseController
     }
 
     /**
-     * GET /api/v1/doctors/{id}/availability/exceptions/{date}
+     * GET /api/v1/doctors/availability/exceptions?date=YYYY-MM-DD
      */
+    public function getExceptions()
+    {
+        try {
+            $doctorProfileId = $this->authenticatedDoctorProfileId();
+            $actorUserId = $this->authenticatedUserId();
+            $result = $this->availability()->getDateExceptions(
+                $doctorProfileId,
+                $actorUserId,
+                $this->requestedExceptionDate()
+            );
+
+            return $this->successResponse(
+                $result,
+                'Date-specific availability exceptions retrieved successfully.'
+            );
+        } catch (Throwable $e) {
+            return $this->handleException($e);
+        }
+    }
+
     public function getDateExceptions(
         string $id,
         string $date
@@ -337,8 +441,8 @@ class DoctorAvailabilityController extends BaseController
             );
 
             return $this->successResponse(
-                'Date-specific availability exceptions retrieved successfully.',
-                $result
+                $result,
+                'Date-specific availability exceptions retrieved successfully.'
             );
         } catch (Throwable $e) {
             return $this->handleException($e);

@@ -55,6 +55,10 @@ $routes->get('doctor/profile', 'Doctor\Profile::index', [
     'filter' => 'web-auth',
 ]);
 
+$routes->get('doctor/availability', 'Doctor\Availability::index', [
+    'filter' => 'web-auth',
+]);
+
 $routes->get('doctors', 'Home::doctors', [
     'filter' => 'web-auth',
 ]);
