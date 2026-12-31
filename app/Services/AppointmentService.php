@@ -596,6 +596,25 @@ class AppointmentService
                 );
             }
 
+            if (
+                $newStatus === AppointmentModel::STATUS_CANCELLED
+                && !empty($appointment['availability_slot_id'])
+            ) {
+                $released = $this->db->query(
+                    "UPDATE availability_slots
+                    SET status = 'available',
+                        hold_expires_at = NULL,
+                        updated_at = UTC_TIMESTAMP()
+                    WHERE id = ? AND status IN ('held', 'booked')",
+                    [(int) $appointment['availability_slot_id']]
+                );
+                if ($released === false) {
+                    throw new RuntimeException(
+                        'Unable to release the canceled appointment slot.'
+                    );
+                }
+            }
+
             // 7. Record audit entry in the same transaction.
             $this->recordAudit(
                 $actorUserId,
@@ -631,6 +650,22 @@ class AppointmentService
 
             throw $e;
         }
+    }
+
+    public function authorizeCancellation(
+        int $appointmentId,
+        int $actorUserId
+    ): void {
+        $appointment = $this->appointmentModel->find($appointmentId);
+        if ($appointment === null) {
+            throw new DomainException('Appointment not found.');
+        }
+
+        $this->assertCanChangeAppointmentStatus(
+            $appointment,
+            $actorUserId,
+            AppointmentModel::STATUS_CANCELLED
+        );
     }
 
     /**
@@ -756,6 +791,10 @@ class AppointmentService
             AppointmentModel::STATUS_PENDING => [
                 AppointmentModel::STATUS_CONFIRMED,
                 AppointmentModel::STATUS_REJECTED,
+                AppointmentModel::STATUS_CANCELLED,
+            ],
+
+            AppointmentModel::STATUS_PENDING_PAYMENT => [
                 AppointmentModel::STATUS_CANCELLED,
             ],
 

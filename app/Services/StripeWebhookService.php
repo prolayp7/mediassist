@@ -213,6 +213,8 @@ class StripeWebhookService
             'payment_intent.payment_failed',
             'payment_intent.processing',
             'payment_intent.canceled',
+            'charge.refunded',
+            'refund.updated',
         ];
 
         if (!in_array($eventType, $supportedTypes, true)) {
@@ -226,13 +228,20 @@ class StripeWebhookService
             return ['retry' => false, 'status' => 'ignored'];
         }
 
-        $intentId = $this->stringValue($intent['id'] ?? null);
+        $isRefundEvent = in_array(
+            $eventType,
+            ['charge.refunded', 'refund.updated'],
+            true
+        );
+        $intentId = $isRefundEvent
+            ? $this->stringValue($intent['payment_intent'] ?? null)
+            : $this->stringValue($intent['id'] ?? null);
         if ($intentId === null) {
             $this->updateEvent(
                 $eventRowId,
                 null,
                 'needs_review',
-                'PaymentIntent event has no Stripe object identifier.'
+                'Stripe payment or refund event has no associated PaymentIntent.'
             );
 
             return ['retry' => false, 'status' => 'needs_review'];
@@ -248,7 +257,7 @@ class StripeWebhookService
                 s.hold_expires_at
             FROM payments p
             INNER JOIN appointments a ON a.id = p.appointment_id
-            LEFT JOIN availability_slots s
+            INNER JOIN availability_slots s
                 ON s.id = a.availability_slot_id
             WHERE p.stripe_payment_intent_id = ?
             LIMIT 1
@@ -273,6 +282,15 @@ class StripeWebhookService
             'received',
             null
         );
+
+        if ($isRefundEvent) {
+            return $this->processRefundEvent(
+                $eventRowId,
+                $payment,
+                $eventType,
+                $intent
+            );
+        }
 
         if ($this->isStaleEvent(
             (int) $payment['id'],
@@ -320,6 +338,115 @@ class StripeWebhookService
     /**
      * @return array{retry: false, status: string}
      */
+    private function processRefundEvent(
+        int $eventRowId,
+        array $payment,
+        string $eventType,
+        array $refundObject
+    ): array {
+        if ($eventType === 'charge.refunded') {
+            $refundedAmount = (int) ($refundObject['amount_refunded'] ?? 0);
+            $refundId = null;
+            $stripeStatus = !empty($refundObject['refunded'])
+                ? 'succeeded'
+                : 'pending';
+        } else {
+            $refundedAmount = (int) ($refundObject['amount'] ?? 0);
+            $refundId = $this->stringValue($refundObject['id'] ?? null);
+            $stripeStatus = $this->stringValue(
+                $refundObject['status'] ?? null
+            ) ?? 'unknown';
+        }
+
+        if (
+            strtolower((string) ($refundObject['currency'] ?? ''))
+                !== strtolower((string) $payment['currency'])
+            || $refundedAmount !== (int) $payment['amount_minor']
+        ) {
+            $this->updateEvent(
+                $eventRowId,
+                (int) $payment['id'],
+                'needs_review',
+                'Stripe refund amount or currency does not match the full local payment.'
+            );
+
+            return ['retry' => false, 'status' => 'needs_review'];
+        }
+
+        if ($stripeStatus !== 'succeeded') {
+            if (in_array($stripeStatus, ['failed', 'canceled'], true)) {
+                $this->queryOrFail(
+                    'UPDATE payments
+                    SET status = ?,
+                        stripe_refund_id = COALESCE(?, stripe_refund_id),
+                        refund_amount_minor = ?,
+                        failure_message = ?,
+                        updated_at = UTC_TIMESTAMP()
+                    WHERE id = ? AND status <> ?',
+                    [
+                        PaymentModel::STATUS_REFUND_FAILED,
+                        $refundId,
+                        $refundedAmount,
+                        'Stripe could not complete the refund.',
+                        (int) $payment['id'],
+                        PaymentModel::STATUS_REFUNDED,
+                    ]
+                );
+            }
+
+            $this->updateEvent(
+                $eventRowId,
+                (int) $payment['id'],
+                'processed',
+                $stripeStatus === 'failed' || $stripeStatus === 'canceled'
+                    ? 'Stripe failed or canceled the refund.'
+                    : 'Refund is not yet successful; local refund remains pending.'
+            );
+
+            return ['retry' => false, 'status' => 'processed'];
+        }
+
+        $this->queryOrFail(
+            'UPDATE payments
+            SET status = ?,
+                stripe_refund_id = COALESCE(?, stripe_refund_id),
+                refund_amount_minor = ?,
+                refunded_at = COALESCE(refunded_at, UTC_TIMESTAMP()),
+                updated_at = UTC_TIMESTAMP()
+            WHERE id = ?',
+            [
+                PaymentModel::STATUS_REFUNDED,
+                $refundId,
+                $refundedAmount,
+                (int) $payment['id'],
+            ]
+        );
+        if ($payment['appointment_status'] === AppointmentModel::STATUS_CANCELLED) {
+            $this->queryOrFail(
+                'UPDATE appointments
+                SET status = ?, updated_at = UTC_TIMESTAMP()
+                WHERE id = ? AND status = ?',
+                [
+                    AppointmentModel::STATUS_REFUNDED,
+                    (int) $payment['appointment_id'],
+                    AppointmentModel::STATUS_CANCELLED,
+                ]
+            );
+        }
+
+        $this->updateEvent(
+            $eventRowId,
+            (int) $payment['id'],
+            'processed',
+            null
+        );
+
+        return ['retry' => false, 'status' => 'processed'];
+    }
+
+    /**
+     * @return array{retry: false, status: string}
+     */
     private function processSucceeded(int $eventRowId, array $payment): array
     {
         if ($payment['status'] === PaymentModel::STATUS_REFUNDED) {
@@ -346,9 +473,7 @@ class StripeWebhookService
 
         $canConfirm = $payment['appointment_status']
                 === AppointmentModel::STATUS_PENDING_PAYMENT
-            && $payment['slot_status'] === 'held'
-            && $payment['hold_expires_at'] !== null
-            && strtotime($payment['hold_expires_at'] . ' UTC') > time();
+            && $payment['slot_status'] === 'held';
 
         $alreadyConfirmed = $payment['appointment_status']
                 === AppointmentModel::STATUS_CONFIRMED
@@ -700,7 +825,16 @@ class StripeWebhookService
             'amount_received' => is_numeric($object['amount_received'] ?? null)
                 ? (int) $object['amount_received']
                 : null,
+            'amount_refunded' => is_numeric($object['amount_refunded'] ?? null)
+                ? (int) $object['amount_refunded']
+                : null,
+            'refunded' => is_bool($object['refunded'] ?? null)
+                ? $object['refunded']
+                : null,
             'currency' => $this->stringValue($object['currency'] ?? null),
+            'payment_intent' => $this->stringValue(
+                $object['payment_intent'] ?? null
+            ),
             'metadata' => $safeMetadata,
             'last_payment_error' => [
                 'code' => $this->stringValue($lastError['code'] ?? null),

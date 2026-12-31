@@ -81,7 +81,9 @@
             rejected: 'danger',
             cancelled: 'secondary',
             completed: 'primary',
-            no_show: 'dark'
+            no_show: 'dark',
+            expired: 'secondary',
+            refunded: 'info'
         };
         const label = String(status || 'unknown')
             .replace(/_/g, ' ')

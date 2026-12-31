@@ -3,7 +3,11 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
-use App\Services\{AppointmentService,SlotHoldService};
+use App\Services\{
+    AppointmentService,
+    ConsultationCancellationService,
+    SlotHoldService
+};
 use CodeIgniter\HTTP\ResponseInterface;
 use App\Exceptions\IdempotencyConflictException;
 use DomainException;
@@ -15,11 +19,13 @@ class AppointmentController extends BaseController
 {
     private AppointmentService $appointmentService;
     private SlotHoldService $slotHoldService;
+    private ConsultationCancellationService $cancellationService;
 
     public function __construct()
     {
         $this->appointmentService = new AppointmentService();
         $this->slotHoldService = new SlotHoldService();
+        $this->cancellationService = new ConsultationCancellationService();
     }
 
     /**
@@ -308,8 +314,14 @@ class AppointmentController extends BaseController
                 );
             }
 
-            $appointment = $this->appointmentService
-                ->changeAppointmentStatus(
+            $appointment = $data['status'] === 'cancelled'
+                ? $this->cancellationService->cancel(
+                    $id,
+                    $this->getActorUserId(),
+                    $reason,
+                    $this->requestContext()
+                )
+                : $this->appointmentService->changeAppointmentStatus(
                     $id,
                     $this->getActorUserId(),
                     $data['status'],

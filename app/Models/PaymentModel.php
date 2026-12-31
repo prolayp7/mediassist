@@ -42,5 +42,6 @@ class PaymentModel extends Model
     public const STATUS_FAILED                   = 'failed';
     public const STATUS_CANCELLED                = 'cancelled';
     public const STATUS_REFUND_PENDING            = 'refund_pending';
+    public const STATUS_REFUND_FAILED             = 'refund_failed';
     public const STATUS_REFUNDED                  = 'refunded';
 }

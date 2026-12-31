@@ -282,6 +282,53 @@ Check migration status:
 php spark migrate:status
 ```
 
+### Consultation payment operations
+
+Configure the Stripe test keys and webhook signing secret in `.env`; do not
+commit those values. Configure the webhook endpoint
+`POST /api/v1/webhooks/stripe` for
+`payment_intent.succeeded`, `payment_intent.payment_failed`,
+`payment_intent.processing`, `payment_intent.canceled`, `charge.refunded`,
+and `refund.updated`.
+
+Run the 10-minute unpaid-hold expiry worker every minute. It cancels the
+PaymentIntent with Stripe before releasing the slot, and leaves the hold in
+place if Stripe cannot confirm that the payment is unpaid:
+
+```cron
+* * * * * cd /path/to/mediassist && /usr/bin/php spark consultations:expire-holds >> writable/logs/consultation-hold-expiry.log 2>&1
+```
+
+The batch size can be supplied as an argument, for example
+`php spark consultations:expire-holds 250`. Refunds that Stripe has not yet
+completed can be retried with
+`php spark consultations:retry-refunds 100`. Compare recent and non-terminal
+local payments with Stripe using
+`php spark consultations:reconcile-payments 100`; a non-zero exit code means
+one or more mismatches need review.
+
+Pending refund retries may be scheduled every five minutes with
+`*/5 * * * * cd /path/to/mediassist && /usr/bin/php spark consultations:retry-refunds >> writable/logs/consultation-refunds.log 2>&1`.
+
+For local webhook testing, forward Stripe test events to
+`http://localhost:8080/api/v1/webhooks/stripe` with Stripe CLI and configure
+the CLI-provided signing secret in the local `.env`.
+
+Run the refund policy unit tests with
+`vendor/bin/phpunit -c phpunit.dist.xml tests/app/Services/CancellationRefundPolicyTest.php`.
+The MySQL slot-lock concurrency test requires a separately configured test
+database whose name includes `test` or `testing`; run it with
+`MEDIASSIST_RUN_MYSQL_CONCURRENCY_TEST=1 vendor/bin/phpunit -c phpunit.dist.xml tests/app/Services/ConsultationSlotClaimConcurrencyTest.php`.
+This test uses and drops only a uniquely named temporary test table.
+
+For a full checkout smoke test, use a test patient and future doctor slot,
+forward Stripe test webhooks as described above, and complete checkout with
+Stripe's test card `4242 4242 4242 4242`. Verify that the appointment becomes
+`confirmed` only after the signed success webhook and its slot becomes
+`booked`. Repeat with a declined test card, then cancel one paid appointment
+more than 24 hours ahead and verify a full refund. Keep these checks on a test
+database and Stripe test mode.
+
 ---
 
 ## 5. Database Seeders

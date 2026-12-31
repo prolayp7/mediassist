@@ -29,12 +29,15 @@
                         class="form-select form-select-sm"
                         style="width: 170px;">
                     <option value="">All statuses</option>
+                    <option value="pending_payment">Pending payment</option>
                     <option value="pending">Pending</option>
                     <option value="confirmed">Confirmed</option>
                     <option value="rejected">Rejected</option>
                     <option value="cancelled">Cancelled</option>
                     <option value="completed">Completed</option>
                     <option value="no_show">No show</option>
+                    <option value="expired">Expired</option>
+                    <option value="refunded">Refunded</option>
                 </select>
             </div>
         </div>

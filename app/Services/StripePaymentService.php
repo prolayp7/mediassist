@@ -8,6 +8,7 @@ use Config\Database;
 use DomainException;
 use RuntimeException;
 use Stripe\Exception\ApiErrorException;
+use Stripe\Exception\InvalidRequestException;
 use Stripe\StripeClient;
 use Throwable;
 
@@ -226,6 +227,141 @@ class StripePaymentService
             'status' => $this->localStatusForStripeIntent($intent->status),
             'hold_expires_at' => $payment['hold_expires_at'],
         ];
+    }
+
+    /**
+     * Cancel an intent idempotently and return its authoritative Stripe status.
+     */
+    public function cancelPaymentIntent(
+        int $paymentId,
+        string $paymentIntentId
+    ): string {
+        if ($paymentId <= 0 || trim($paymentIntentId) === '') {
+            throw new DomainException('Invalid Stripe payment cancellation.');
+        }
+
+        $stripe = $this->stripe();
+        try {
+            $intent = $stripe->paymentIntents->cancel(
+                $paymentIntentId,
+                [],
+                [
+                    'idempotency_key' =>
+                        'cancel-consultation-payment-' . $paymentId,
+                ]
+            );
+        } catch (InvalidRequestException $e) {
+            try {
+                $intent = $stripe->paymentIntents->retrieve($paymentIntentId);
+            } catch (ApiErrorException $retrieveError) {
+                throw new RuntimeException(
+                    'Unable to verify the Stripe payment intent status.',
+                    0,
+                    $retrieveError
+                );
+            }
+        } catch (ApiErrorException $e) {
+            throw new RuntimeException(
+                'Unable to cancel the Stripe payment intent.',
+                0,
+                $e
+            );
+        }
+
+        return (string) $intent->status;
+    }
+
+    /**
+     * Create an idempotent full refund for the server-calculated amount.
+     *
+     * @return array{id: string, status: string, amount: int}
+     */
+    public function createRefund(
+        int $paymentId,
+        string $paymentIntentId,
+        int $amountMinor
+    ): array {
+        if (
+            $paymentId <= 0
+            || trim($paymentIntentId) === ''
+            || $amountMinor <= 0
+        ) {
+            throw new DomainException('Invalid consultation refund request.');
+        }
+
+        try {
+            $refund = $this->stripe()->refunds->create([
+                'payment_intent' => $paymentIntentId,
+                'amount' => $amountMinor,
+                'metadata' => [
+                    'payment_id' => (string) $paymentId,
+                ],
+            ], [
+                'idempotency_key' => 'consultation-refund-' . $paymentId,
+            ]);
+        } catch (ApiErrorException $e) {
+            throw new RuntimeException(
+                'Unable to create the Stripe consultation refund.',
+                0,
+                $e
+            );
+        }
+
+        return [
+            'id' => (string) $refund->id,
+            'status' => (string) $refund->status,
+            'amount' => (int) $refund->amount,
+        ];
+    }
+
+    /**
+     * Retrieve a PaymentIntent for reconciliation.
+     *
+     * @return array<string, mixed>
+     */
+    public function retrievePaymentIntent(string $paymentIntentId): array
+    {
+        if (trim($paymentIntentId) === '') {
+            throw new DomainException('A Stripe PaymentIntent ID is required.');
+        }
+
+        try {
+            return $this->stripe()->paymentIntents
+                ->retrieve($paymentIntentId)
+                ->toArray();
+        } catch (ApiErrorException $e) {
+            throw new RuntimeException(
+                'Unable to retrieve the Stripe payment intent.',
+                0,
+                $e
+            );
+        }
+    }
+
+    /**
+     * List Stripe refunds for a PaymentIntent during reconciliation.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listRefunds(string $paymentIntentId): array
+    {
+        try {
+            $refunds = $this->stripe()->refunds->all([
+                'payment_intent' => $paymentIntentId,
+                'limit' => 100,
+            ]);
+        } catch (ApiErrorException $e) {
+            throw new RuntimeException(
+                'Unable to retrieve Stripe refunds.',
+                0,
+                $e
+            );
+        }
+
+        return array_map(
+            static fn ($refund): array => $refund->toArray(),
+            $refunds->data
+        );
     }
 
     private function stripe(): StripeClient
