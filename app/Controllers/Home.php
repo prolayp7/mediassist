@@ -67,6 +67,7 @@ class Home extends BaseController
         ) {
             return view('dashboard/admin', [
                 'title' => 'Admin Dashboard | MediAssist',
+                'metrics' => $this->adminDashboardMetrics(),
             ]);
         }
 
@@ -88,6 +89,51 @@ class Home extends BaseController
         return $this->response
             ->setStatusCode(403)
             ->setBody(view('errors/html/error_403'));
+    }
+
+    private function adminDashboardMetrics(): array
+    {
+        $db = db_connect();
+
+        $patientCount = $db->table('patient_profiles')
+            ->join(
+                'users',
+                'users.id = patient_profiles.user_id',
+                'inner'
+            )
+            ->select('COUNT(DISTINCT users.id) AS total', false)
+            ->get()
+            ->getRowArray();
+
+        $doctorCount = $db->table('doctor_profiles')
+            ->join(
+                'users',
+                'users.id = doctor_profiles.user_id',
+                'inner'
+            )
+            ->join(
+                'user_roles',
+                'user_roles.user_id = users.id',
+                'inner'
+            )
+            ->join(
+                'roles',
+                'roles.id = user_roles.role_id',
+                'inner'
+            )
+            ->where('roles.slug', 'doctor')
+            ->select('COUNT(DISTINCT users.id) AS total', false)
+            ->get()
+            ->getRowArray();
+
+        return [
+            'patients' => (int) $patientCount['total'],
+            'doctors' => (int) $doctorCount['total'],
+            'appointments' => $db->table('appointments')->countAllResults(),
+            'pendingAppointments' => $db->table('appointments')
+                ->whereIn('status', ['pending', 'pending_payment'])
+                ->countAllResults(),
+        ];
     }
 
     public function forgotPassword()

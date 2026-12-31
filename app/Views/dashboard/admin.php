@@ -17,7 +17,9 @@
             <div class="card border-0 shadow-sm">
                 <div class="card-body">
                     <p class="text-muted mb-2">Total Patients</p>
-                    <h3 id="adminTotalPatients">--</h3>
+                    <h3 id="adminTotalPatients">
+                        <?= esc(number_format($metrics['patients'])) ?>
+                    </h3>
                 </div>
             </div>
         </div>
@@ -26,7 +28,9 @@
             <div class="card border-0 shadow-sm">
                 <div class="card-body">
                     <p class="text-muted mb-2">Total Doctors</p>
-                    <h3 id="adminTotalDoctors">--</h3>
+                    <h3 id="adminTotalDoctors">
+                        <?= esc(number_format($metrics['doctors'])) ?>
+                    </h3>
                 </div>
             </div>
         </div>
@@ -35,7 +39,9 @@
             <div class="card border-0 shadow-sm">
                 <div class="card-body">
                     <p class="text-muted mb-2">Total Appointments</p>
-                    <h3 id="adminTotalAppointments">--</h3>
+                    <h3 id="adminTotalAppointments">
+                        <?= esc(number_format($metrics['appointments'])) ?>
+                    </h3>
                 </div>
             </div>
         </div>
@@ -44,7 +50,9 @@
             <div class="card border-0 shadow-sm">
                 <div class="card-body">
                     <p class="text-muted mb-2">Pending Appointments</p>
-                    <h3 id="adminPendingAppointments">--</h3>
+                    <h3 id="adminPendingAppointments">
+                        <?= esc(number_format($metrics['pendingAppointments'])) ?>
+                    </h3>
                 </div>
             </div>
         </div>
