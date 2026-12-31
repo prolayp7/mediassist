@@ -142,6 +142,10 @@ $routes->group('api/v1', [
         $routes->get('me', 'AuthController::me', [
             'filter' => 'auth',
         ]);
+
+        $routes->post('auth/mcp-token','AuthController::issueMcpToken',
+            ['filter' => 'auth']
+        );
     });
 
     // Stripe verifies this endpoint using the raw request body and signature.

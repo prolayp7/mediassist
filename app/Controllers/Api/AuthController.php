@@ -614,6 +614,99 @@ class AuthController extends BaseController
         ]);
     }
 
+
+    /**
+ * POST /api/v1/auth/mcp-token
+ *
+ * Exchange an authenticated MediAssist API token
+ * for a short-lived MCP access token.
+ */
+public function issueMcpToken(): ResponseInterface
+{
+    // Require an explicit Bearer token.
+    // Do not allow browser-cookie authentication here.
+    $authorizationHeader = trim(
+        $this->request->getHeaderLine('Authorization')
+    );
+
+    if (
+        $authorizationHeader === '' ||
+        ! preg_match(
+            '/^Bearer\s+(.+)$/i',
+            $authorizationHeader,
+            $matches
+        )
+    ) {
+        return $this->response
+            ->setStatusCode(401)
+            ->setJSON([
+                'success' => false,
+                'message' => 'A valid Bearer token is required.',
+            ]);
+    }
+
+    // The AuthenticationFilter has already validated this token.
+    $user = $this->request->getServer('AUTHENTICATED_USER');
+
+    $userId = (int) $this->request->getServer(
+        'AUTHENTICATED_USER_ID'
+    );
+
+    if (! is_array($user) || $userId <= 0) {
+        return $this->response
+            ->setStatusCode(401)
+            ->setJSON([
+                'success' => false,
+                'message' => 'Unauthenticated.',
+            ]);
+    }
+
+    // Limit MCP token issuance per authenticated user.
+    if ($this->isRateLimited(
+        'mcp_token:' . $userId,
+        10,
+        60
+    )) {
+        return $this->rateLimitResponse();
+    }
+
+    try {
+        $jwtService = new JwtService();
+
+        $tokenVersion = (int) ($user['token_version'] ?? 0);
+
+        $tokenData = $jwtService->generateMcpAccessToken(
+            $userId,
+            $tokenVersion
+        );
+
+        return $this->response
+            ->setStatusCode(200)
+            ->setJSON([
+                'success' => true,
+                'message' => 'MCP access token generated successfully.',
+                'data' => $tokenData,
+            ]);
+
+    } catch (\Throwable $exception) {
+
+        log_message(
+            'error',
+            'MCP token generation failed: {message}',
+            [
+                'message' => $exception->getMessage(),
+            ]
+        );
+
+        return $this->response
+            ->setStatusCode(500)
+            ->setJSON([
+                'success' => false,
+                'message' => 'Unable to generate MCP access token.',
+            ]);
+    }
+}
+
     public function forgotPassword()
     {
         $payload = $this->request->getJSON(true);

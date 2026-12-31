@@ -18,6 +18,9 @@ class JwtService
     private int $accessTokenTtl;
     private int $leeway;
 
+    private const MCP_TOKEN_TYPE = 'mcp';
+    private const MCP_AUDIENCE = 'mediassist-mcp';
+
     public function __construct(
         ?string $secret = null,
         ?string $issuer = null,
@@ -79,6 +82,55 @@ class JwtService
             'access_token' => $token,
             'token_type'   => 'Bearer',
             'expires_in'   => $this->accessTokenTtl,
+            'expires_at'   => $expiresAt,
+        ];
+    }
+
+
+    /**
+     * Generate a short-lived MCP access token for an authenticated user.
+     */
+    public function generateMcpAccessToken(
+        int $userId,
+        int $tokenVersion = 0
+    ): array {
+
+        if ($userId <= 0) {
+            throw new InvalidArgumentException(
+                'A valid user ID is required.'
+            );
+        }
+
+        $this->validateConfiguration();
+
+        $issuedAt = time();
+
+        // MCP tokens have a shorter lifetime than normal API tokens.
+        $expiresAt = $issuedAt + 300;
+
+        $payload = [
+            'iss'       => $this->issuer,
+            'aud'       => self::MCP_AUDIENCE,
+            'sub'       => (string) $userId,
+            'iat'       => $issuedAt,
+            'nbf'       => $issuedAt,
+            'exp'       => $expiresAt,
+            'jti'       => bin2hex(random_bytes(16)),
+            'token_use' => self::MCP_TOKEN_TYPE,
+            'ver'       => $tokenVersion,
+            'scope'     => 'mcp:tools',
+        ];
+
+        $token = JWT::encode(
+            $payload,
+            $this->secret,
+            self::ALGORITHM
+        );
+
+        return [
+            'access_token' => $token,
+            'token_type'   => 'Bearer',
+            'expires_in'   => 300,
             'expires_at'   => $expiresAt,
         ];
     }
