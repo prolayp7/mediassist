@@ -2,14 +2,12 @@
 
 namespace App\Services;
 
-use App\Models\AppointmentModel;
-use App\Models\PaymentModel;
+use App\Models\{AppointmentModel,PaymentModel};
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use RuntimeException;
 use Stripe\Exception\SignatureVerificationException;
-use Stripe\StripeObject;
-use Stripe\Webhook;
+use Stripe\{StripeObject,Webhook};
 use Throwable;
 use UnexpectedValueException;
 

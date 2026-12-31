@@ -3,10 +3,7 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
-use App\Services\{
-    AvailabilitySlotPublishingService,
-    DoctorAvailabilityService,
-};
+use App\Services\{AvailabilitySlotPublishingService,DoctorAvailabilityService};
 use CodeIgniter\HTTP\ResponseInterface;
 use InvalidArgumentException;
 use DomainException;

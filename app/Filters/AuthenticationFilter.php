@@ -69,12 +69,7 @@ class AuthenticationFilter implements FilterInterface
         $jti = $claims['jti'] ?? null;
         
 
-        if (
-            ! is_numeric($userId) ||
-            (int) $userId <= 0 ||
-            ! is_string($jti) ||
-            $jti === ''
-        ) {
+        if (! is_numeric($userId) || (int) $userId <= 0 || ! is_string($jti) || $jti === '') {
             return $this->unauthorized();
         }
 
@@ -99,11 +94,7 @@ class AuthenticationFilter implements FilterInterface
         $tokenVersion = $claims['ver'] ?? null;
         $userTokenVersion = $user['token_version'] ?? null;
 
-        if (
-            ! is_numeric($tokenVersion) ||
-            ! is_numeric($userTokenVersion) ||
-            (int) $tokenVersion !== (int) $userTokenVersion
-        ) {
+        if (! is_numeric($tokenVersion) || ! is_numeric($userTokenVersion) || (int) $tokenVersion !== (int) $userTokenVersion) {
             return $this->unauthorized();
         }
 
@@ -119,11 +110,7 @@ class AuthenticationFilter implements FilterInterface
         return null;
     }
 
-    public function after(
-        RequestInterface $request,
-        ResponseInterface $response,
-        $arguments = null
-    ) {
+    public function after(RequestInterface $request,ResponseInterface $response,$arguments = null) {
         // No post-processing required.
     }
 

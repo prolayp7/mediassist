@@ -3,11 +3,7 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
-use App\Services\{
-    AppointmentService,
-    ConsultationCancellationService,
-    SlotHoldService
-};
+use App\Services\{AppointmentService,ConsultationCancellationService,SlotHoldService};
 use CodeIgniter\HTTP\ResponseInterface;
 use App\Exceptions\IdempotencyConflictException;
 use DomainException;

@@ -24,4 +24,6 @@
 
     <?= $this->include('layouts/partials/footer') ?>
 
-    <?= $this->include('layouts/partials/scripts') ?>
+    <?= $this->include('layouts/partials/scripts', [
+        'layoutScript' => 'assets/js/core/common.js',
+    ]) ?>

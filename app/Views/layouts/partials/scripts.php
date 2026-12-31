@@ -7,7 +7,9 @@
 <script src="https://cdn.jsdelivr.net/npm/jquery-validation@1.23.0/dist/jquery.validate.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jquery-validation@1.23.0/dist/additional-methods.min.js"></script>
 <script src="<?= base_url('assets/js/core/api.js') ?>"></script>
-<script src="<?= base_url('assets/js/core/app.js') ?>"></script>
+<?php if (! empty($layoutScript)): ?>
+<script src="<?= base_url($layoutScript) ?>"></script>
+<?php endif ?>
 
 <?= $this->renderSection('scripts') ?>
 
