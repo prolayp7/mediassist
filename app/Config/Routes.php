@@ -44,6 +44,13 @@ $routes->get('admin/consultations', 'Admin\Consultations::index', [
     ],
 ]);
 
+$routes->get('admin/mcp-audit', 'Admin\McpAudit::index', [
+    'filter' => [
+        'web-auth',
+        'permission:audit.view',
+    ],
+]);
+
 $routes->get('doctor/consultations', 'Doctor\Consultations::index', [
     'filter' => [
         'web-auth',

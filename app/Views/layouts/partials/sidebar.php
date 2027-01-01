@@ -8,12 +8,17 @@ $isSuperAdmin = false;
 $isAdmin = false;
 $isDoctor = false;
 $isPatient = false;
+$canViewAudit = false;
 
 if ($userId) {
     $isSuperAdmin = $authorizationService->hasRole($userId, 'super-admin');
     $isAdmin = $authorizationService->hasRole($userId, 'admin');
     $isDoctor = $authorizationService->hasRole($userId, 'doctor');
     $isPatient = $authorizationService->hasRole($userId, 'patient');
+    $canViewAudit = $authorizationService->hasPermission(
+        $userId,
+        'audit.view'
+    );
 }
 
 $isAdminArea = $isSuperAdmin || $isAdmin;
@@ -139,6 +144,16 @@ $currentPath = trim(service('request')->getUri()->getPath(), '/');
                     Consultations
                 </a>
             </li>
+
+            <?php if ($canViewAudit): ?>
+                <li class="nav-item">
+                    <a href="<?= base_url('admin/mcp-audit') ?>"
+                       class="nav-link <?= $currentPath === 'admin/mcp-audit' ? 'active' : '' ?>">
+                        <i class="bi bi-shield-check me-2" aria-hidden="true"></i>
+                        MCP Audit
+                    </a>
+                </li>
+            <?php endif; ?>
 
             <li class="nav-item">
                 <a href="<?= base_url('admin/roles') ?>"
