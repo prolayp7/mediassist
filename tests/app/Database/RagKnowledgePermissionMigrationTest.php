@@ -67,6 +67,11 @@ final class RagKnowledgePermissionMigrationTest extends CIUnitTestCase
             'created_at' => date('Y-m-d H:i:s'),
         ]);
         $this->db->table('role_permissions')->ignore(true)->insert([
+            'role_id' => $roleIds['admin'],
+            'permission_id' => $permissionIds['unrelated.manage'],
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+        $this->db->table('role_permissions')->ignore(true)->insert([
             'role_id' => $roleIds['patient'],
             'permission_id' => $permissionIds['knowledge.query.staff'],
             'created_at' => date('Y-m-d H:i:s'),
@@ -157,6 +162,40 @@ final class RagKnowledgePermissionMigrationTest extends CIUnitTestCase
         );
     }
 
+    public function testRollbackPreservesPreexistingPermissionsAndAssignments(): void
+    {
+        $roleIds = $this->createRoles();
+        $permissionIds = $this->createPermissions();
+
+        $this->db->table('role_permissions')->ignore(true)->insert([
+            'role_id' => $roleIds['admin'],
+            'permission_id' => $permissionIds['knowledge.manage'],
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        $migration = new AddRagKnowledgePermissions();
+        $migration->up();
+        $migration->down();
+
+        $this->assertAssignmentCount(
+            $roleIds['admin'],
+            $permissionIds['knowledge.manage'],
+            1
+        );
+        $this->assertAssignmentCount(
+            $roleIds['admin'],
+            $permissionIds['unrelated.manage'],
+            1
+        );
+
+        $this->assertSame(
+            1,
+            $this->db->table('permissions')
+                ->where('slug', 'knowledge.manage')
+                ->countAllResults()
+        );
+    }
+
     public function testRollbackDoesNotReintroduceAdminManagementGrant(): void
     {
         $roleIds = $this->createRoles();
@@ -173,7 +212,7 @@ final class RagKnowledgePermissionMigrationTest extends CIUnitTestCase
         );
 
         $this->assertSame(
-            0,
+            3,
             $this->db->table('permissions')
                 ->whereIn('slug', [
                     'knowledge.manage',

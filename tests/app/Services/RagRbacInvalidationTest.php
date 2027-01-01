@@ -82,6 +82,9 @@ final class RagRbacInvalidationTest extends CIUnitTestCase
                     'role_id' => $roleId,
                     'created_at' => date('Y-m-d H:i:s'),
                 ]);
+                $this->db->table('users')
+                    ->where('id', $userId)
+                    ->update(['token_version' => 0]);
             }
         }
 

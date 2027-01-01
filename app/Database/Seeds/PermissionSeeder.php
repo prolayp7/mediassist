@@ -8,6 +8,13 @@ class PermissionSeeder extends Seeder
 {
     public function run()
     {
+        if (! $this->db->transBegin()) {
+            throw new \RuntimeException(
+                'Unable to begin permission seeding transaction.'
+            );
+        }
+
+        try {
         $permissions = [
             // Platform
             [
@@ -169,13 +176,35 @@ class PermissionSeeder extends Seeder
             $permission['updated_at'] = date('Y-m-d H:i:s');
 
             if ($existing) {
-                $builder->where('id', $existing['id'])
+                $updated = $builder->where('id', $existing['id'])
                     ->update($permission);
+
+                if ($updated === false) {
+                    throw new \RuntimeException(
+                        'Unable to update RAG permission seed.'
+                    );
+                }
             } else {
                 $permission['created_at'] = date('Y-m-d H:i:s');
 
-                $builder->insert($permission);
+                $inserted = $builder->insert($permission);
+
+                if ($inserted === false) {
+                    throw new \RuntimeException(
+                        'Unable to insert RAG permission seed.'
+                    );
+                }
             }
+        }
+
+        if (! $this->db->transCommit()) {
+            throw new \RuntimeException(
+                'Unable to commit permission seeding.'
+            );
+        }
+        } catch (\Throwable $exception) {
+            $this->db->transRollback();
+            throw $exception;
         }
     }
 }

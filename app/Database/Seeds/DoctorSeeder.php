@@ -196,6 +196,15 @@ class DoctorSeeder extends Seeder
                 'Unable to assign doctor role to seeded account ' . $userId . '.'
             );
         }
+
+        $this->db->table('users')
+            ->where('id', $userId)
+            ->set(
+                'token_version',
+                'COALESCE(token_version, 0) + 1',
+                false
+            )
+            ->update();
     }
 
     private function ensureSpecializations(): array

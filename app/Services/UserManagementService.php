@@ -333,22 +333,34 @@ class UserManagementService
         $this->db->transBegin();
 
         try {
-            $this->db->table('user_roles')
+            $deleted = $this->db->table('user_roles')
                 ->where('user_id', $userId)
                 ->delete();
+
+            if ($deleted === false) {
+                throw new \RuntimeException(
+                    'Unable to remove existing role assignments.'
+                );
+            }
 
             foreach ($roleSlugs as $roleSlug) {
                 $role = $this->roleModel->findBySlug($roleSlug);
 
-                $this->db->table('user_roles')->insert([
+                $inserted = $this->db->table('user_roles')->insert([
                     'user_id' => $userId,
                     'role_id' => (int) $role['id'],
                     'created_at' => date('Y-m-d H:i:s'),
                 ]);
+
+                if (! $inserted) {
+                    throw new \RuntimeException(
+                        'Unable to assign replaced role.'
+                    );
+                }
             }
 
             // Role changes invalidate previously issued application/RAG context.
-            $this->db->table('users')
+            $invalidated = $this->db->table('users')
                 ->where('id', $userId)
                 ->set(
                     'token_version',
@@ -356,6 +368,12 @@ class UserManagementService
                     false
                 )
                 ->update();
+
+            if ($invalidated === false) {
+                throw new \RuntimeException(
+                    'Unable to invalidate user after role replacement.'
+                );
+            }
 
             $this->auditLogService->record(
                 actorUserId: $actorUserId,

@@ -126,7 +126,7 @@ class RolePermissionModel extends Model
             return;
         }
 
-        $this->db->table('users')
+        $updated = $this->db->table('users')
             ->whereIn('id', $userIds)
             ->set(
                 'token_version',
@@ -134,5 +134,11 @@ class RolePermissionModel extends Model
                 false
             )
             ->update();
+
+        if ($updated === false) {
+            throw new \RuntimeException(
+                'Unable to invalidate users after role-permission change.'
+            );
+        }
     }
 }

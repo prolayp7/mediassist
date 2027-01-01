@@ -56,6 +56,8 @@ final class RagAuthorizationServiceTest extends CIUnitTestCase
                 'rag-patient@example.invalid',
                 'rag-admin-only@example.invalid',
                 'rag-doctor-staff-missing@example.invalid',
+                'rag-admin-with-manage@example.invalid',
+                'rag-super-removal@example.invalid',
             ] as $email
         ) {
             $this->db->table('users')
@@ -102,6 +104,42 @@ final class RagAuthorizationServiceTest extends CIUnitTestCase
         $this->assertTrue($this->authorizationService->canQueryStaffKnowledge($doctorUser));
         $this->assertTrue($this->authorizationService->canQueryKnowledge($patientUser));
         $this->assertFalse($this->authorizationService->canQueryStaffKnowledge($patientUser));
+    }
+
+    public function testAdminWithKnowledgeManageCannotRequireSuperAdmin(): void
+    {
+        $roleIds = $this->createRoles();
+        $permissionIds = $this->createKnowledgePermissions();
+        $adminUser = $this->createUser('rag-admin-with-manage@example.invalid');
+        $this->assignRole($adminUser, $roleIds['admin']);
+        $this->assignPermission(
+            $adminUser,
+            $roleIds['admin'],
+            $permissionIds['knowledge.manage']
+        );
+
+        $this->expectException(AuthorizationException::class);
+        $this->authorizationService->requireSuperAdmin($adminUser);
+    }
+
+    public function testSuperAdminRoleRemovalRevokesRequireSuperAdmin(): void
+    {
+        $roleIds = $this->createRoles();
+        $superAdminUser = $this->createUser('rag-super-removal@example.invalid');
+        $this->assignRole($superAdminUser, $roleIds['super-admin']);
+
+        $this->assertTrue(
+            $this->authorizationService->isSuperAdmin($superAdminUser)
+        );
+
+        $this->db->table('user_roles')
+            ->where('user_id', $superAdminUser)
+            ->where('role_id', $roleIds['super-admin'])
+            ->delete();
+
+        $this->assertFalse(
+            $this->authorizationService->isSuperAdmin($superAdminUser)
+        );
     }
 
     public function testRequireSuperAdminRejectsAdmin(): void

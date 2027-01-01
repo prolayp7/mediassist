@@ -72,6 +72,15 @@ class UserSeeder extends Seeder
                 'role_id'    => $role['id'],
                 'created_at' => date('Y-m-d H:i:s'),
             ]);
+
+            $db->table('users')
+                ->where('id', $userId)
+                ->set(
+                    'token_version',
+                    'COALESCE(token_version, 0) + 1',
+                    false
+                )
+                ->update();
         }
 
         $db->transComplete();

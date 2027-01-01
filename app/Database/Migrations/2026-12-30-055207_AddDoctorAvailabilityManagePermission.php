@@ -67,6 +67,30 @@ class AddDoctorAvailabilityManagePermission extends Migration
                         'permission_id' => $permissionId,
                         'created_at' => $now,
                     ]);
+
+                $userIds = $this->db->table('user_roles')
+                    ->select('user_id')
+                    ->where('role_id', $roleId)
+                    ->get()
+                    ->getResultArray();
+
+                $ids = array_values(array_unique(
+                    array_map(
+                        static fn (array $row): int => (int) $row['user_id'],
+                        $userIds
+                    )
+                ));
+
+                if ($ids !== []) {
+                    $this->db->table('users')
+                        ->whereIn('id', $ids)
+                        ->set(
+                            'token_version',
+                            'COALESCE(token_version, 0) + 1',
+                            false
+                        )
+                        ->update();
+                }
             }
         }
     }
@@ -83,10 +107,49 @@ class AddDoctorAvailabilityManagePermission extends Migration
             return;
         }
 
+        $permissionId = (int) $permission['id'];
+        $assignments = $this->db->table('role_permissions')
+            ->where('permission_id', $permissionId)
+            ->get()
+            ->getResultArray();
+
+        $roleIds = array_values(array_unique(
+            array_map(
+                static fn (array $row): int => (int) $row['role_id'],
+                $assignments
+            )
+        ));
+
         $this->db
             ->table('role_permissions')
-            ->where('permission_id', (int) $permission['id'])
+            ->where('permission_id', $permissionId)
             ->delete();
+
+        foreach ($roleIds as $roleId) {
+            $userIds = $this->db->table('user_roles')
+                ->select('user_id')
+                ->where('role_id', $roleId)
+                ->get()
+                ->getResultArray();
+
+            $ids = array_values(array_unique(
+                array_map(
+                    static fn (array $row): int => (int) $row['user_id'],
+                    $userIds
+                )
+            ));
+
+            if ($ids !== []) {
+                $this->db->table('users')
+                    ->whereIn('id', $ids)
+                    ->set(
+                        'token_version',
+                        'COALESCE(token_version, 0) + 1',
+                        false
+                    )
+                    ->update();
+            }
+        }
 
         $this->db
             ->table('permissions')

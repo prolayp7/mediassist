@@ -105,7 +105,7 @@ class UserRoleModel extends Model
 
     private function invalidateUser(int $userId): void
     {
-        $this->db->table('users')
+        $updated = $this->db->table('users')
             ->where('id', $userId)
             ->set(
                 'token_version',
@@ -113,5 +113,11 @@ class UserRoleModel extends Model
                 false
             )
             ->update();
+
+        if ($updated === false) {
+            throw new \RuntimeException(
+                'Unable to invalidate user after role change.'
+            );
+        }
     }
 }

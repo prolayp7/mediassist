@@ -37,14 +37,17 @@ class AddRagKnowledgePermissions extends Migration
         }
 
         try {
+            $this->ensureMarkerTable();
+
             $permissionIds = [];
 
             foreach (self::PERMISSIONS as $slug => $definition) {
-                $permissionIds[$slug] = $this->ensurePermission(
+                $permissionInfo = $this->ensurePermission(
                     $slug,
                     $definition,
                     $now
                 );
+                $permissionIds[$slug] = $permissionInfo['id'];
             }
 
             $roles = [];
@@ -183,34 +186,103 @@ class AddRagKnowledgePermissions extends Migration
         }
 
         try {
-            foreach (array_keys(self::PERMISSIONS) as $slug) {
-                $permission = $this->db->table('permissions')
-                    ->where('slug', $slug)
-                    ->get()
-                    ->getRowArray();
-
-                if ($permission === null) {
-                    continue;
-                }
-
-                $permissionId = (int) $permission['id'];
-
-                $assignments = $this->db->table('role_permissions')
-                    ->where('permission_id', $permissionId)
+            if ($this->db->tableExists('rag_permission_migration_changes')) {
+                $changes = $this->db->table('rag_permission_migration_changes')
+                    ->orderBy('id', 'DESC')
                     ->get()
                     ->getResultArray();
 
-                foreach ($assignments as $assignment) {
-                    $changedRoleIds[(int) $assignment['role_id']] = true;
+                foreach ($changes as $change) {
+                    $changeType = (string) $change['change_type'];
+                    $permissionId = $change['permission_id'] !== null
+                        ? (int) $change['permission_id']
+                        : null;
+                    $roleId = $change['role_id'] !== null
+                        ? (int) $change['role_id']
+                        : null;
+
+                    if (
+                        $changeType === 'assignment_added'
+                        && $roleId !== null
+                        && $permissionId !== null
+                    ) {
+                        $changedRoleIds[$roleId] = true;
+                        $deleted = $this->db->table('role_permissions')
+                            ->where('role_id', $roleId)
+                            ->where('permission_id', $permissionId)
+                            ->delete();
+                        if ($deleted === false) {
+                            throw new RuntimeException(
+                                'Unable to remove migrated role-permission assignment.'
+                            );
+                        }
+                    }
+
+                    if (
+                        $changeType === 'assignment_removed'
+                        && $roleId !== null
+                        && $permissionId !== null
+                    ) {
+                        $role = $this->db->table('roles')
+                            ->where('id', $roleId)
+                            ->get()
+                            ->getRowArray();
+                        $permission = $permissionId !== null
+                            ? $this->db->table('permissions')
+                                ->where('id', $permissionId)
+                                ->get()
+                                ->getRowArray()
+                            : null;
+
+                        if ($role !== null && $permission !== null) {
+                            $existing = $this->db->table('role_permissions')
+                                ->where('role_id', $roleId)
+                                ->where('permission_id', $permissionId)
+                                ->get()
+                                ->getRowArray();
+
+                            if ($existing === null) {
+                                $changedRoleIds[$roleId] = true;
+                                $restored = $this->db->table('role_permissions')->insert([
+                                    'role_id' => $roleId,
+                                    'permission_id' => $permissionId,
+                                    'created_at' => date('Y-m-d H:i:s'),
+                                ]);
+                                if (! $restored) {
+                                    throw new RuntimeException(
+                                        'Unable to restore pre-existing role-permission assignment.'
+                                    );
+                                }
+                            }
+                        }
+                    }
+
+                    if (
+                        $changeType === 'permission_created'
+                        && $permissionId !== null
+                    ) {
+                        $remainingAssignment = $this->db->table('role_permissions')
+                            ->where('permission_id', $permissionId)
+                            ->get()
+                            ->getRowArray();
+
+                        if ($remainingAssignment === null) {
+                            $deleted = $this->db->table('permissions')
+                                ->where('id', $permissionId)
+                                ->delete();
+                            if ($deleted === false) {
+                                throw new RuntimeException(
+                                    'Unable to remove permission created by migration.'
+                                );
+                            }
+                        }
+                    }
                 }
 
-                $this->db->table('role_permissions')
-                    ->where('permission_id', $permissionId)
-                    ->delete();
-
-                $this->db->table('permissions')
-                    ->where('id', $permissionId)
-                    ->delete();
+                $this->forge->dropTable(
+                    'rag_permission_migration_changes',
+                    true
+                );
             }
 
             $this->invalidateUsersForRoles(array_keys($changedRoleIds));
@@ -226,18 +298,64 @@ class AddRagKnowledgePermissions extends Migration
         }
     }
 
+    private function ensureMarkerTable(): void
+    {
+        if ($this->db->tableExists('rag_permission_migration_changes')) {
+            return;
+        }
+
+        $this->forge->addField([
+            'id' => [
+                'type' => 'BIGINT',
+                'unsigned' => true,
+                'auto_increment' => true,
+            ],
+            'change_type' => [
+                'type' => 'VARCHAR',
+                'constraint' => 50,
+            ],
+            'permission_slug' => [
+                'type' => 'VARCHAR',
+                'constraint' => 150,
+                'null' => true,
+            ],
+            'permission_id' => [
+                'type' => 'BIGINT',
+                'unsigned' => true,
+                'null' => true,
+            ],
+            'role_id' => [
+                'type' => 'BIGINT',
+                'unsigned' => true,
+                'null' => true,
+            ],
+            'created_at' => [
+                'type' => 'DATETIME',
+            ],
+        ]);
+
+        $this->forge->addPrimaryKey('id');
+        $this->forge->createTable(
+            'rag_permission_migration_changes',
+            true
+        );
+    }
+
     private function ensurePermission(
         string $slug,
         array $definition,
         string $now
-    ): int {
+    ): array {
         $permission = $this->db->table('permissions')
             ->where('slug', $slug)
             ->get()
             ->getRowArray();
 
         if ($permission !== null) {
-            return (int) $permission['id'];
+            return [
+                'id' => (int) $permission['id'],
+                'created' => false,
+            ];
         }
 
         $inserted = $this->db->table('permissions')->insert([
@@ -255,7 +373,26 @@ class AddRagKnowledgePermissions extends Migration
             );
         }
 
-        return (int) $this->db->insertID();
+        $permissionId = (int) $this->db->insertID();
+
+        $markerInserted = $this->db->table('rag_permission_migration_changes')->insert([
+            'change_type' => 'permission_created',
+            'permission_slug' => $slug,
+            'permission_id' => $permissionId,
+            'role_id' => null,
+            'created_at' => $now,
+        ]);
+
+        if (! $markerInserted) {
+            throw new RuntimeException(
+                'Unable to record permission migration change.'
+            );
+        }
+
+        return [
+            'id' => $permissionId,
+            'created' => true,
+        ];
     }
 
     private function ensureAssignment(
@@ -282,6 +419,20 @@ class AddRagKnowledgePermissions extends Migration
         if (! $inserted) {
             throw new RuntimeException(
                 'Unable to create role-permission assignment.'
+            );
+        }
+
+        $markerInserted = $this->db->table('rag_permission_migration_changes')->insert([
+            'change_type' => 'assignment_added',
+            'permission_slug' => null,
+            'permission_id' => $permissionId,
+            'role_id' => $roleId,
+            'created_at' => $now,
+        ]);
+
+        if (! $markerInserted) {
+            throw new RuntimeException(
+                'Unable to record assignment migration change.'
             );
         }
 
@@ -314,6 +465,20 @@ class AddRagKnowledgePermissions extends Migration
             );
         }
 
+        $markerInserted = $this->db->table('rag_permission_migration_changes')->insert([
+            'change_type' => 'assignment_removed',
+            'permission_slug' => null,
+            'permission_id' => $permissionId,
+            'role_id' => $roleId,
+            'created_at' => $now,
+        ]);
+
+        if (! $markerInserted) {
+            throw new RuntimeException(
+                'Unable to record assignment removal migration change.'
+            );
+        }
+
         return true;
     }
 
@@ -337,7 +502,7 @@ class AddRagKnowledgePermissions extends Migration
                 continue;
             }
 
-            $this->db->table('users')
+            $updated =             $updated = $this->db->table('users')
                 ->whereIn('id', $userIds)
                 ->set(
                     'token_version',
@@ -345,6 +510,18 @@ class AddRagKnowledgePermissions extends Migration
                     false
                 )
                 ->update();
+
+            if ($updated === false) {
+                throw new RuntimeException(
+                    'Unable to invalidate users during RAG permission rollback.'
+                );
+            }
+
+            if ($updated === false) {
+                throw new RuntimeException(
+                    'Unable to invalidate users during RAG permission migration.'
+                );
+            }
         }
     }
 }

@@ -7,6 +7,13 @@ class RolePermissionSeeder extends Seeder
 {
     public function run()
     {
+        if (! $this->db->transBegin()) {
+            throw new \RuntimeException(
+                'Unable to begin role-permission seeding transaction.'
+            );
+        }
+
+        try {
         $rolePermissions = [
             'super-admin' => [
                 '*',
@@ -112,11 +119,16 @@ class RolePermissionSeeder extends Seeder
                     ->getRowArray();
 
                 if (!$existing) {
-                    $builder->insert([
+                    $inserted = $builder->insert([
                         'role_id'       => $roleId,
                         'permission_id' => $permissionId,
                         'created_at'    => date('Y-m-d H:i:s'),
                     ]);
+                    if ($inserted === false) {
+                        throw new \RuntimeException(
+                            'Unable to seed role-permission assignment.'
+                        );
+                    }
                     if (str_starts_with($permissionSlug, 'knowledge.')) {
                         $this->invalidateUsersForRole($roleId);
                     }
@@ -156,10 +168,15 @@ class RolePermissionSeeder extends Seeder
                     ->getRowArray();
 
                 if ($existing !== null) {
-                    $this->db->table('role_permissions')
+                    $deleted = $this->db->table('role_permissions')
                         ->where('role_id', (int) $role['id'])
                         ->where('permission_id', $managePermissionId)
                         ->delete();
+                    if ($deleted === false) {
+                        throw new \RuntimeException(
+                            'Unable to remove RAG management permission.'
+                        );
+                    }
                     $this->invalidateUsersForRole((int) $role['id']);
                 }
             }
@@ -177,14 +194,28 @@ class RolePermissionSeeder extends Seeder
                 ->getRowArray();
 
             if ($existing !== null) {
-                $this->db->table('role_permissions')
+                $deleted = $this->db->table('role_permissions')
                     ->where('role_id', (int) $patientRole['id'])
                     ->where('permission_id', (int) $staffQueryPermission['id'])
                     ->delete();
+                if ($deleted === false) {
+                    throw new \RuntimeException(
+                        'Unable to remove patient staff knowledge permission.'
+                    );
+                }
                 $this->invalidateUsersForRole((int) $patientRole['id']);
             }
         }
 
+        if (! $this->db->transCommit()) {
+            throw new \RuntimeException(
+                'Unable to commit role-permission seeding.'
+            );
+        }
+        } catch (\Throwable $exception) {
+            $this->db->transRollback();
+            throw $exception;
+        }
     }
 
     private function invalidateUsersForRole(int $roleId): void
@@ -206,7 +237,7 @@ class RolePermissionSeeder extends Seeder
             return;
         }
 
-        $this->db->table('users')
+        $updated = $this->db->table('users')
             ->whereIn('id', $userIds)
             ->set(
                 'token_version',
@@ -214,5 +245,11 @@ class RolePermissionSeeder extends Seeder
                 false
             )
             ->update();
+
+        if ($updated === false) {
+            throw new \RuntimeException(
+                'Unable to invalidate users after role-permission seeding.'
+            );
+        }
     }
 }

@@ -166,5 +166,14 @@ class PatientSeeder extends Seeder
                 'Unable to assign patient role to seeded account ' . $userId . '.'
             );
         }
+
+        $this->db->table('users')
+            ->where('id', $userId)
+            ->set(
+                'token_version',
+                'COALESCE(token_version, 0) + 1',
+                false
+            )
+            ->update();
     }
 }
