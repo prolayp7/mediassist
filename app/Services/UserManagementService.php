@@ -81,7 +81,7 @@ class UserManagementService
      */
     public function getUser(int $userId): array
     {
-        $this->validateUserId($userId);
+        validateUserId($userId);
 
         $user = $this->userModel->findPublicById($userId);
 
@@ -182,7 +182,7 @@ class UserManagementService
     ?int $actorUserId = null,
     array $auditContext = []): array
     {
-        $this->validateUserId($userId);
+        validateUserId($userId);
         $this->getUser($userId);
         $oldUser = $this->getUser($userId);
 
@@ -264,7 +264,7 @@ class UserManagementService
     ?int $actorUserId = null,
     array $auditContext = []
 ): array {
-    $this->validateUserId($userId);
+    validateUserId($userId);
 
     $oldUser = $this->getUser($userId);
 
@@ -308,12 +308,9 @@ class UserManagementService
     /**
      * Replace all role assignments for a user.
      */
-    public function assignRoles(int $userId,
-    array $roleSlugs,
-    ?int $actorUserId = null,
-    array $auditContext = []): array
+    public function assignRoles(int $userId,array $roleSlugs,?int $actorUserId = null,array $auditContext = []): array
     {
-        $this->validateUserId($userId);
+        validateUserId($userId);
         $this->getUser($userId);
         $oldRoles = $this->getRoleSlugs($userId);
 
@@ -431,10 +428,4 @@ class UserManagementService
         }
     }
 
-    private function validateUserId(int $userId): void
-    {
-        if ($userId <= 0) {
-            throw new InvalidArgumentException('A valid user ID is required.');
-        }
-    }
 }

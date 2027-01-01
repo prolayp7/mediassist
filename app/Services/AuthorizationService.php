@@ -26,7 +26,7 @@ class AuthorizationService
      */
     public function getUserRoles(int $userId): array
     {
-        $this->validateUserId($userId);
+        validateUserId($userId);
 
         $roles = $this->roleModel->getUserRoles($userId);
 
@@ -43,7 +43,7 @@ class AuthorizationService
      */
     public function getUserPermissions(int $userId): array
     {
-        $this->validateUserId($userId);
+        validateUserId($userId);
 
         $permissions = $this->permissionModel
             ->getUserPermissions($userId);
@@ -215,15 +215,5 @@ class AuthorizationService
         ) === 0;
     }
 
-    /**
-     * Validate the supplied user ID.
-     */
-    private function validateUserId(int $userId): void
-    {
-        if ($userId <= 0) {
-            throw new InvalidArgumentException(
-                'A valid user ID is required.'
-            );
-        }
-    }
+
 }

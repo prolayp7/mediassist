@@ -22,11 +22,12 @@ class KnowledgeGenerationAuthorizationService
         $required = [
             'organization_id',
             'generation_id',
-            'collection_name',
             'document_id',
             'document_version_id',
             'operation_id',
             'correlation_id',
+            'expected_sha256',
+            'expected_length',
             'embedding_config_fingerprint',
             'chunking_config_fingerprint',
             'vector_config_fingerprint',
@@ -88,8 +89,10 @@ class KnowledgeGenerationAuthorizationService
             );
         }
 
-        if ((string) $context['collection_name']
-            !== (string) $generation['collection_id']
+        if (array_key_exists('collection_name', $context)
+            && $context['collection_name'] !== ''
+            && (string) $context['collection_name']
+                !== (string) $generation['collection_id']
         ) {
             throw new InvalidArgumentException(
                 'Collection authorization failed.'
@@ -163,6 +166,18 @@ class KnowledgeGenerationAuthorizationService
             );
         }
 
+        $expectedLength = (int) (
+            $context['expected_length'] ?? 0
+        );
+        if ($expectedLength <= 0
+            || $expectedLength
+            !== (int) $documentVersion['file_size']
+        ) {
+            throw new InvalidArgumentException(
+                'Document content length mismatch.'
+            );
+        }
+
         if ((string) $context['embedding_config_fingerprint']
             !== (string) $generation['index_config_fingerprint']
         ) {
@@ -213,6 +228,7 @@ class KnowledgeGenerationAuthorizationService
             'expected_sha256' => strtolower(
                 (string) $documentVersion['sha256']
             ),
+            'expected_length' => (int) $documentVersion['file_size'],
             'expected_operation_id' => (string) $context['operation_id'],
             'permitted_embedding_config_fingerprint' => (string) $generation['index_config_fingerprint'],
             'permitted_chunking_config_fingerprint' => (string) $generation['chunk_config_fingerprint'],

@@ -14,7 +14,6 @@ use DomainException;
 
 class AvailabilitySlotService
 {
-
    
     private BaseConnection $db;
     private DoctorAvailabilitySettingModel $settingModel;

@@ -106,7 +106,6 @@ class DelegatedInternalAuthenticationFilter implements FilterInterface
             || ($claims['sub'] ?? null) !== $subject
             || ($claims['token_type'] ?? null) !== 'knowledge'
             || ! is_array($scope)
-            || $scope !== ['knowledge:file:read']
             || ! is_array($context)
         ) {
             return $this->unauthorized();

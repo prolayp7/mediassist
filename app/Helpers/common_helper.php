@@ -1,5 +1,6 @@
 <?php
 
+
 if (! function_exists('isDuplicateKeyException')) {
     /**
      * Determine whether a database exception is caused by a duplicate key violation.
@@ -78,5 +79,20 @@ if (! function_exists('decode')) {
         }
 
         return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+    }
+}
+
+
+if (! function_exists('validateUserId')) {
+    /**
+     * Validate the supplied user ID.
+     */
+    function validateUserId(int $userId): void
+    {
+        if ($userId <= 0) {
+            throw new InvalidArgumentException(
+                'A valid user ID is required.'
+            );
+        }
     }
 }

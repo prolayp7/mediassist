@@ -91,6 +91,128 @@ class DelegatedInternalTokenService
         );
     }
 
+    public function issueCredentialBundle(
+        array $context,
+        string $operationId,
+        string $correlationId
+    ): array {
+        $baseContext = [
+            'organization_id' => (string) (
+                $context['organization_id'] ?? ''
+            ),
+            'generation_id' => (string) (
+                $context['generation_id'] ?? ''
+            ),
+            'document_id' => (string) (
+                $context['document_id'] ?? ''
+            ),
+            'document_version_id' => (string) (
+                $context['document_version_id'] ?? ''
+            ),
+            'collection_name' => (string) (
+                $context['collection_name'] ?? ''
+            ),
+            'operation_id' => $operationId,
+            'correlation_id' => $correlationId,
+        ];
+
+        if ($operationId === ''
+            || $correlationId === ''
+            || (string) ($context['organization_id'] ?? '') === ''
+            || (string) ($context['generation_id'] ?? '') === ''
+            || (string) ($context['document_id'] ?? '') === ''
+            || (string) ($context['document_version_id'] ?? '') === ''
+            || (string) ($context['collection_name'] ?? '') === ''
+        ) {
+            throw new InvalidArgumentException(
+                'Credential bundle context is incomplete.'
+            );
+        }
+
+        $fileContext = array_merge($baseContext, [
+            'expected_sha256' => (string) (
+                $context['expected_sha256'] ?? ''
+            ),
+            'expected_length' => (int) (
+                $context['expected_length'] ?? 0
+            ),
+        ]);
+        $generationContext = array_merge($baseContext, [
+            'embedding_config_fingerprint' => (string) (
+                $context['embedding_config_fingerprint'] ?? ''
+            ),
+            'chunking_config_fingerprint' => (string) (
+                $context['chunking_config_fingerprint'] ?? ''
+            ),
+            'vector_config_fingerprint' => (string) (
+                $context['vector_config_fingerprint'] ?? ''
+            ),
+        ]);
+        $indexExecuteContext = array_merge($baseContext, [
+            'expected_sha256' => (string) (
+                $context['expected_sha256'] ?? ''
+            ),
+            'expected_length' => (int) (
+                $context['expected_length'] ?? 0
+            ),
+            'embedding_config_fingerprint' => (string) (
+                $context['embedding_config_fingerprint'] ?? ''
+            ),
+            'chunking_config_fingerprint' => (string) (
+                $context['chunking_config_fingerprint'] ?? ''
+            ),
+            'vector_config_fingerprint' => (string) (
+                $context['vector_config_fingerprint'] ?? ''
+            ),
+        ]);
+        $resultContext = array_merge($baseContext, [
+            'embedding_config_fingerprint' => (string) (
+                $context['embedding_config_fingerprint'] ?? ''
+            ),
+            'chunker_config_fingerprint' => (string) (
+                $context['chunker_config_fingerprint'] ?? ''
+            ),
+            'vector_config_fingerprint' => (string) (
+                $context['vector_config_fingerprint'] ?? ''
+            ),
+            'indexing_result_status' => (string) (
+                $context['indexing_result_status'] ?? ''
+            ),
+        ]);
+
+        return [
+            'contract_version' => '5f-p6a-v1',
+            'operation_id' => $operationId,
+            'correlation_id' => $correlationId,
+            'tokens' => [
+                'index_execute' => $this->issue(
+                    'mediassist-ai-rag-index-execute',
+                    'knowledge:index:execute',
+                    $operationId,
+                    $indexExecuteContext
+                ),
+                'generation_verify' => $this->issue(
+                    'mediassist-ai-rag-generation',
+                    'knowledge:generation:verify',
+                    $operationId,
+                    $generationContext
+                ),
+                'file_read' => $this->issue(
+                    'mediassist-ai-rag-file',
+                    'knowledge:file:read',
+                    $operationId,
+                    $fileContext
+                ),
+                'indexing_result' => $this->issue(
+                    'mediassist-ai-rag-indexing-result',
+                    'knowledge:indexing:result',
+                    $operationId,
+                    $resultContext
+                ),
+            ],
+        ];
+    }
+
     private function sanitizeContext(array $context): array
     {
         $allowed = [
