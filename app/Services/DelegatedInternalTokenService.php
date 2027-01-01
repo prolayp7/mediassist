@@ -213,6 +213,38 @@ class DelegatedInternalTokenService
         ];
     }
 
+    public function issueStatusToken(
+        string $operationId,
+        string $correlationId,
+        ?string $organizationId = null
+    ): string {
+        $organizationId = $organizationId
+            ?: (string) env(
+                'RAG_INTERNAL_ORGANIZATION_ID',
+                'mediassist'
+            );
+
+        if (
+            trim($operationId) === ''
+            || trim($correlationId) === ''
+            || trim($organizationId) === ''
+        ) {
+            throw new InvalidArgumentException(
+                'Status token context is incomplete.'
+            );
+        }
+
+        return $this->issue(
+            'mediassist-ai-rag-status',
+            'knowledge:ingest:status',
+            $operationId,
+            [
+                'organization_id' => $organizationId,
+                'correlation_id' => $correlationId,
+            ]
+        );
+    }
+
     private function sanitizeContext(array $context): array
     {
         $allowed = [

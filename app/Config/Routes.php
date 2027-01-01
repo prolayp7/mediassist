@@ -216,6 +216,14 @@ $routes->group('api/v1', [
         ]
     );
 
+    $routes->get(
+        'internal/knowledge/operations/(:segment)/status',
+        'InternalIndexingOperationStatusController::show/$1',
+        [
+            'filter' => 'delegated-internal',
+        ]
+    );
+
     // Stripe verifies this endpoint using the raw request body and signature.
     $routes->post(
         'webhooks/stripe',
