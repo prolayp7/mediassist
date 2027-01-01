@@ -1,0 +1,131 @@
+<?php
+
+namespace App\Services;
+
+use Firebase\JWT\JWT;
+use InvalidArgumentException;
+use RuntimeException;
+
+class DelegatedInternalTokenService
+{
+    private const ALGORITHM = 'EdDSA';
+    private const TOKEN_TYPE = 'knowledge';
+
+    private string $issuer;
+    private string $subject;
+    private string $privateKey;
+    private string $keyId;
+    private int $ttl;
+    private int $leeway;
+
+    public function __construct(
+        ?string $issuer = null,
+        ?string $subject = null,
+        ?string $privateKey = null,
+        ?string $keyId = null,
+        ?int $ttl = null,
+        ?int $leeway = null
+    ) {
+        $this->issuer = $issuer
+            ?? (string) env('RAG_DELEGATED_ISSUER', '');
+        $this->subject = $subject
+            ?? (string) env('RAG_DELEGATED_SUBJECT', '');
+        $this->privateKey = $privateKey
+            ?? (string) env('RAG_DELEGATED_PRIVATE_KEY', '');
+        $this->keyId = $keyId
+            ?? (string) env('RAG_DELEGATED_KEY_ID', '');
+        $this->ttl = $ttl
+            ?? (int) env('RAG_DELEGATED_TOKEN_TTL', 300);
+        $this->leeway = $leeway
+            ?? (int) env('RAG_DELEGATED_CLOCK_SKEW', 60);
+
+        $this->validateConfiguration();
+    }
+
+    public function issue(
+        string $audience,
+        string $scope,
+        string $operationId,
+        array $context = []
+    ): string {
+        $audience = trim($audience);
+        $scope = trim($scope);
+        $operationId = trim($operationId);
+
+        if (
+            $audience === ''
+            || $scope === ''
+            || $operationId === ''
+        ) {
+            throw new InvalidArgumentException(
+                'Delegated token parameters are required.'
+            );
+        }
+
+        $now = time();
+        $payload = [
+            'iss' => $this->issuer,
+            'sub' => $this->subject,
+            'aud' => $audience,
+            'iat' => $now,
+            'nbf' => $now,
+            'exp' => $now + $this->ttl,
+            'jti' => bin2hex(random_bytes(16)),
+            'scope' => [$scope],
+            'token_type' => self::TOKEN_TYPE,
+            'operation_id' => $operationId,
+            'context' => $this->sanitizeContext($context),
+        ];
+
+        return JWT::encode(
+            $payload,
+            $this->privateKey,
+            self::ALGORITHM,
+            $this->keyId,
+            [
+                'typ' => 'JWT',
+            ]
+        );
+    }
+
+    private function sanitizeContext(array $context): array
+    {
+        $allowed = [
+            'organization_id',
+            'document_id',
+            'document_version_id',
+            'generation_id',
+            'collection_name',
+            'correlation_id',
+        ];
+
+        return array_intersect_key($context, array_flip($allowed));
+    }
+
+    private function validateConfiguration(): void
+    {
+        if (
+            $this->issuer === ''
+            || $this->subject === ''
+            || $this->privateKey === ''
+            || $this->keyId === ''
+            || $this->ttl <= 0
+            || $this->leeway < 0
+            || ! extension_loaded('sodium')
+        ) {
+            throw new RuntimeException(
+                'Delegated internal authentication is not configured.'
+            );
+        }
+
+        $privateKey = base64_decode($this->privateKey, true);
+        if (
+            $privateKey === false
+            || strlen($privateKey) !== SODIUM_CRYPTO_SIGN_SECRETKEYBYTES
+        ) {
+            throw new RuntimeException(
+                'Delegated signing key is invalid.'
+            );
+        }
+    }
+}

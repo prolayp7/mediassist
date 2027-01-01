@@ -2,6 +2,8 @@
 
 namespace Config;
 
+use App\Services\DelegatedInternalTokenService;
+
 use CodeIgniter\Config\BaseService;
 
 /**
@@ -19,6 +21,18 @@ use CodeIgniter\Config\BaseService;
  */
 class Services extends BaseService
 {
+    public static function delegatedInternalToken(
+        bool $getShared = true
+    ): DelegatedInternalTokenService {
+        if ($getShared) {
+            return static::getSharedInstance(
+                'delegatedInternalToken'
+            );
+        }
+
+        return new DelegatedInternalTokenService();
+    }
+
     /*
      * public static function example($getShared = true)
      * {
