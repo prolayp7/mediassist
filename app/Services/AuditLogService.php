@@ -198,7 +198,7 @@ class AuditLogService
 
         foreach (['date_from', 'date_to'] as $field) {
             if (isset($filters[$field]) && $filters[$field] !== '') {
-                $result[$field] = $this->validateDate(
+                $result[$field] = validateDate(
                     (string) $filters[$field],
                     $field
                 );
@@ -217,26 +217,6 @@ class AuditLogService
         return $result;
     }
 
-    private function validateDate(string $date, string $field): string
-    {
-        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
-        $errors = DateTimeImmutable::getLastErrors();
-
-        if (
-            $parsed === false
-            || ($errors !== false && (
-                $errors['warning_count'] > 0
-                || $errors['error_count'] > 0
-            ))
-            || $parsed->format('Y-m-d') !== $date
-        ) {
-            throw new InvalidArgumentException(
-                "{$field} must use YYYY-MM-DD format."
-            );
-        }
-
-        return $date;
-    }
 
     private function encode(array $data): ?string
     {

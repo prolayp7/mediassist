@@ -13,3 +13,34 @@ if (! function_exists('isDuplicateKeyException')) {
             || str_contains($message, '1062');
     }
 }
+
+
+
+if (! function_exists('validateDate')) {
+    /**
+     * Validate a date string in YYYY-MM-DD format.
+     *
+     * @throws InvalidArgumentException if the date is invalid
+     */
+
+    function validateDate(string $date, string $field): string
+    {
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        $errors = DateTimeImmutable::getLastErrors();
+
+        if (
+            $parsed === false
+            || ($errors !== false && (
+                $errors['warning_count'] > 0
+                || $errors['error_count'] > 0
+            ))
+            || $parsed->format('Y-m-d') !== $date
+        ) {
+            throw new InvalidArgumentException(
+                "{$field} must use YYYY-MM-DD format."
+            );
+        }
+
+        return $date;
+    }
+}
