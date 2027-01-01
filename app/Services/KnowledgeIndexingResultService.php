@@ -13,7 +13,7 @@ use Throwable;
 
 class KnowledgeIndexingResultService
 {
-    private const CONTRACT_VERSION = '5f-p5-v1';
+    private const CONTRACT_VERSION = '5f-p6a-v1';
 
     private BaseConnection $db;
 
@@ -128,7 +128,13 @@ class KnowledgeIndexingResultService
             $jobStatus = $status === 'completed'
                 ? 'INDEXED'
                 : 'FAILED';
-            $now = (string) $result['completion_timestamp'];
+            $completedAt = (string) $result['completed_at'];
+            if (strtotime($completedAt) === false) {
+                throw new InvalidArgumentException(
+                    'Indexing completion timestamp is invalid.'
+                );
+            }
+            $now = date('Y-m-d H:i:s', strtotime($completedAt));
 
             $jobUpdated = (new KnowledgeIngestionJobModel())->update(
                 (int) $job['id'],
@@ -200,16 +206,16 @@ class KnowledgeIndexingResultService
             'document_version_id',
             'expected_content_hash',
             'expected_chunk_count',
-            'successful_vector_count',
+            'indexed_vector_count',
             'failed_chunk_count',
             'embedding_model',
-            'embedding_configuration_fingerprint',
-            'chunker_configuration_fingerprint',
-            'vector_configuration_fingerprint',
+            'embedding_config_fingerprint',
+            'chunker_config_fingerprint',
+            'vector_config_fingerprint',
             'qdrant_verification_status',
-            'verification_details',
+            'qdrant_verification_details',
             'overall_status',
-            'completion_timestamp',
+            'completed_at',
             'failure_information',
         ];
 
@@ -242,7 +248,7 @@ class KnowledgeIndexingResultService
         if (! is_numeric($result['document_id'])
             || ! is_numeric($result['document_version_id'])
             || ! is_int($result['expected_chunk_count'])
-            || ! is_int($result['successful_vector_count'])
+            || ! is_int($result['indexed_vector_count'])
             || ! is_int($result['failed_chunk_count'])
         ) {
             throw new InvalidArgumentException(
@@ -250,7 +256,7 @@ class KnowledgeIndexingResultService
             );
         }
 
-        if (! is_array($result['verification_details'])
+        if (! is_array($result['qdrant_verification_details'])
             || ! is_array($result['failure_information'])
         ) {
             throw new InvalidArgumentException(
@@ -308,9 +314,9 @@ class KnowledgeIndexingResultService
             );
         }
 
-        if ((string) $result['embedding_configuration_fingerprint']
+        if ((string) $result['embedding_config_fingerprint']
             !== (string) $generation['index_config_fingerprint']
-            || (string) $result['chunker_configuration_fingerprint']
+            || (string) $result['chunker_config_fingerprint']
             !== (string) $generation['chunk_config_fingerprint']
         ) {
             throw new InvalidArgumentException(
@@ -328,7 +334,7 @@ class KnowledgeIndexingResultService
                 (string) $generation['index_config_fingerprint'],
             ])
         );
-        if ((string) $result['vector_configuration_fingerprint']
+        if ((string) $result['vector_config_fingerprint']
             !== $vectorFingerprint
         ) {
             throw new InvalidArgumentException(
@@ -338,7 +344,7 @@ class KnowledgeIndexingResultService
 
         $status = (string) $result['overall_status'];
         $expectedChunks = (int) $result['expected_chunk_count'];
-        $successfulVectors = (int) $result['successful_vector_count'];
+        $successfulVectors = (int) $result['indexed_vector_count'];
         $failedChunks = (int) $result['failed_chunk_count'];
 
         if ($expectedChunks < 1
@@ -396,7 +402,7 @@ class KnowledgeIndexingResultService
                 ),
                 'collection_name' => $result['collection_name'],
                 'expected_chunk_count' => $result['expected_chunk_count'],
-                'successful_vector_count' => $result['successful_vector_count'],
+                'indexed_vector_count' => $result['indexed_vector_count'],
                 'failed_chunk_count' => $result['failed_chunk_count'],
                 'qdrant_verification_status' => $result['qdrant_verification_status'],
             ], JSON_UNESCAPED_SLASHES),

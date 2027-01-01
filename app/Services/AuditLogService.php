@@ -54,9 +54,9 @@ class AuditLogService
             'action'        => $action,
             'entity_type'   => $entityType,
             'entity_id'     => $entityId,
-            'old_values'    => $this->encode($this->sanitize($oldValues)),
-            'new_values'    => $this->encode($this->sanitize($newValues)),
-            'metadata'      => $this->encode($this->sanitize($metadata)),
+            'old_values'    => encode($this->sanitize($oldValues)),
+            'new_values'    => encode($this->sanitize($newValues)),
+            'metadata'      => encode($this->sanitize($metadata)),
             'ip_address'    => $ipAddress,
             'user_agent'    => $userAgent,
             'created_at'    => date('Y-m-d H:i:s'),
@@ -110,9 +110,9 @@ class AuditLogService
             ->getResultArray();
 
         foreach ($items as &$item) {
-            $item['old_values'] = $this->decode($item['old_values']);
-            $item['new_values'] = $this->decode($item['new_values']);
-            $item['metadata'] = $this->decode($item['metadata']);
+            $item['old_values'] = decode($item['old_values']);
+            $item['new_values'] = decode($item['new_values']);
+            $item['metadata'] = decode($item['metadata']);
         }
         unset($item);
 
@@ -218,27 +218,6 @@ class AuditLogService
     }
 
 
-    private function encode(array $data): ?string
-    {
-        if ($data === []) {
-            return null;
-        }
-
-        return json_encode(
-            $data,
-            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES
-        );
-    }
-
-    private function decode(?string $json): ?array
-    {
-        if ($json === null || $json === '') {
-            return null;
-        }
-
-        return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-    }
-
     /**
      * Remove common credential fields before persisting audit data.
      */
@@ -258,10 +237,7 @@ class AuditLogService
         $clean = [];
 
         foreach ($data as $key => $value) {
-            if (
-                is_string($key)
-                && in_array(strtolower($key), $sensitiveKeys, true)
-            ) {
+            if (is_string($key) && in_array(strtolower($key), $sensitiveKeys, true)) {
                 continue;
             }
 

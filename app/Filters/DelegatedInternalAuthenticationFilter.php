@@ -127,6 +127,11 @@ class DelegatedInternalAuthenticationFilter implements FilterInterface
                 return $this->unauthorized();
             }
             $routeType = 'indexing_result';
+        } elseif ($scope === ['knowledge:index:execute']) {
+            if ($audience !== 'mediassist-ai-rag-index-execute') {
+                return $this->unauthorized();
+            }
+            $routeType = 'index_execute';
         } else {
             return $this->unauthorized();
         }

@@ -44,3 +44,39 @@ if (! function_exists('validateDate')) {
         return $date;
     }
 }
+
+
+if (! function_exists('encode')) {
+    /**
+     * Encode an array as a JSON string, or return null if the array is empty.
+     *
+     * @throws JsonException if encoding fails
+     */
+    function encode(array $data): ?string
+    {
+        if ($data === []) {
+            return null;
+        }
+
+        return json_encode(
+            $data,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES
+        );
+    }
+}
+
+
+if (! function_exists('decode')) {
+    /**
+     * Decode a JSON string into an array, or return null if the string is null or empty.
+     * @throws JsonException if decoding fails
+     */
+    function decode(?string $json): ?array
+    {
+        if ($json === null || $json === '') {
+            return null;
+        }
+
+        return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+    }
+}
