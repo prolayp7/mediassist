@@ -3,8 +3,7 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
-use App\Services\PatientProfileService;
-use App\Services\ProfilePictureService;
+use App\Services\{PatientProfileService,ProfilePictureService};
 use CodeIgniter\HTTP\ResponseInterface;
 use InvalidArgumentException;
 use Mpdf\Mpdf;

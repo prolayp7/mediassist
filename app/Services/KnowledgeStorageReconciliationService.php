@@ -2,11 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\KnowledgeAuditEventModel;
-use App\Models\KnowledgeDocumentModel;
-use App\Models\KnowledgeIngestionJobModel;
-use App\Models\KnowledgeIngestionOutboxModel;
-use App\Models\KnowledgeStorageOperationModel;
+use App\Models\{KnowledgeAuditEventModel,KnowledgeDocumentModel,KnowledgeIngestionJobModel,KnowledgeIngestionOutboxModel,KnowledgeStorageOperationModel};
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use RuntimeException;

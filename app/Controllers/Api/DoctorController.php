@@ -3,8 +3,7 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
-use App\Services\DoctorProfileService;
-use App\Services\ProfilePictureService;
+use App\Services\{DoctorProfileService,ProfilePictureService};
 use CodeIgniter\HTTP\ResponseInterface;
 use DomainException;
 use InvalidArgumentException;

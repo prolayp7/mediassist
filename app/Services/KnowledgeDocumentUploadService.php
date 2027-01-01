@@ -2,12 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\KnowledgeAuditEventModel;
-use App\Models\KnowledgeDocumentModel;
-use App\Models\KnowledgeDocumentVersionModel;
-use App\Models\KnowledgeIngestionJobModel;
-use App\Models\KnowledgeIngestionOutboxModel;
-use App\Models\KnowledgeStorageOperationModel;
+use App\Models\{KnowledgeAuditEventModel,KnowledgeDocumentModel,KnowledgeDocumentVersionModel,KnowledgeIngestionJobModel,KnowledgeIngestionOutboxModel,KnowledgeStorageOperationModel};
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\HTTP\Files\UploadedFile;
 use Config\Database;
