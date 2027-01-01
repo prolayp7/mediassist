@@ -39,10 +39,16 @@ class KnowledgeIngestionOutboxModel extends Model
         'payload',
         'delivery_status',
         'attempt_count',
+        'lease_owner',
+        'lease_expires_at',
+        'fencing_token',
+        'max_attempts',
         'available_at',
+        'next_attempt_at',
         'last_attempt_at',
         'published_at',
         'last_error_code',
+        'last_error_class',
         'last_error_details',
     ];
     protected $useTimestamps = false;

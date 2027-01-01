@@ -21,8 +21,8 @@ class InternalIndexingResultController extends BaseController
         }
 
         try {
-            $response = (new KnowledgeIndexingResultService())
-                ->process($result);
+            $service = new KnowledgeIndexingResultService();
+            $response = $service->process($result);
 
             return $this->response
                 ->setStatusCode(200)
@@ -31,6 +31,15 @@ class InternalIndexingResultController extends BaseController
                     'data' => $response,
                 ]);
         } catch (InvalidArgumentException) {
+            try {
+                (new KnowledgeIndexingResultService())
+                    ->recordRejectedResult(
+                        $result,
+                        'INVALID_INDEXING_RESULT'
+                    );
+            } catch (Throwable) {
+                // Rejection remains auditable only if persistence succeeds.
+            }
             return $this->error(
                 422,
                 'Indexing result validation failed.'

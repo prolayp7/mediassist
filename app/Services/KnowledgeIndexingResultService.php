@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\KnowledgeAuditEventModel;
 use App\Models\KnowledgeIndexGenerationModel;
 use App\Models\KnowledgeIngestionJobModel;
+use App\Models\KnowledgeIngestionOutboxModel;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use InvalidArgumentException;
@@ -39,12 +40,13 @@ class KnowledgeIndexingResultService
         }
 
         try {
-            $job = $this->db->table('knowledge_ingestion_jobs')
-                ->where('operation_id', $operationId)
-                ->where('document_id', $documentId)
-                ->where('document_version_id', $documentVersionId)
-                ->get()
-                ->getRowArray();
+            $jobRows = $this->db->query(
+                'SELECT * FROM knowledge_ingestion_jobs
+                 WHERE operation_id = ? AND document_id = ? AND document_version_id = ?
+                 LIMIT 1 FOR UPDATE',
+                [$operationId, $documentId, $documentVersionId]
+            )->getResultArray();
+            $job = $jobRows[0] ?? null;
 
             if ($job === null) {
                 throw new InvalidArgumentException(
@@ -52,9 +54,12 @@ class KnowledgeIndexingResultService
                 );
             }
 
-            $generation = (new KnowledgeIndexGenerationModel())
-                ->where('stable_id', $generationStableId)
-                ->first();
+            $generationRows = $this->db->query(
+                'SELECT * FROM knowledge_index_generations
+                 WHERE stable_id = ? LIMIT 1 FOR UPDATE',
+                [$generationStableId]
+            )->getResultArray();
+            $generation = $generationRows[0] ?? null;
 
             if ($generation === null
                 || (int) ($job['target_generation_id'] ?? 0)
@@ -62,7 +67,7 @@ class KnowledgeIndexingResultService
             ) {
                 throw new InvalidArgumentException(
                     'Generation/operation mismatch.'
-            );
+                );
             }
 
             $existingResult = $this->db->table('knowledge_audit_events')
@@ -79,10 +84,7 @@ class KnowledgeIndexingResultService
                 $stored = is_array($stored) ? $stored : [];
                 $incomingFingerprint = hash(
                     'sha256',
-                    json_encode(
-                        $result,
-                        JSON_UNESCAPED_SLASHES
-                    )
+                    json_encode($result, JSON_UNESCAPED_SLASHES)
                 );
                 $storedFingerprint = (string) (
                     $stored['result_fingerprint'] ?? ''
@@ -97,13 +99,52 @@ class KnowledgeIndexingResultService
                 }
 
                 $this->db->transCommit();
-
                 return [
                     'status' => 'duplicate',
                     'operation_id' => $operationId,
                     'correlation_id' => $correlationId,
                     'generation_id' => $generationStableId,
                 ];
+            }
+
+            $outboxEventId = (string) $result['outbox_event_id'];
+            $claimOwner = (string) $result['claim_owner'];
+            $fencingToken = (int) $result['fencing_token'];
+            $claimAttempt = (int) $result['claim_attempt'];
+
+            $outboxRows = $this->db->query(
+                'SELECT * FROM knowledge_ingestion_outbox
+                 WHERE event_id = ? AND job_id = ? FOR UPDATE',
+                [$outboxEventId, (int) $job['id']]
+            )->getResultArray();
+            $outbox = $outboxRows[0] ?? null;
+
+            if ($outbox === null
+                || (int) $outbox['document_id'] !== (int) $job['document_id']
+                || (int) $outbox['document_version_id']
+                !== (int) $job['document_version_id']
+            ) {
+                throw new InvalidArgumentException(
+                    'Outbox operation identity mismatch.'
+                );
+            }
+
+            $nowRow = $this->db->query(
+                'SELECT CURRENT_TIMESTAMP AS now'
+            )->getRowArray();
+            $databaseNow = (string) ($nowRow['now'] ?? date('Y-m-d H:i:s'));
+
+            if ((string) $outbox['delivery_status']
+                !== KnowledgeIngestionOutboxModel::STATUS_DISPATCHING
+                || (string) $outbox['lease_owner'] !== $claimOwner
+                || (int) $outbox['fencing_token'] !== $fencingToken
+                || (int) $outbox['attempt_count'] !== $claimAttempt
+                || (string) ($outbox['lease_expires_at'] ?? '')
+                <= $databaseNow
+            ) {
+                throw new InvalidArgumentException(
+                    'Indexing result claim is expired or stale.'
+                );
             }
 
             $conflict = $this->db->table('knowledge_audit_events')
@@ -123,6 +164,29 @@ class KnowledgeIndexingResultService
                 $job,
                 $generation
             );
+
+            $published = $this->db->table('knowledge_ingestion_outbox')
+                ->where('id', (int) $outbox['id'])
+                ->where('event_id', $outboxEventId)
+                ->where('job_id', (int) $job['id'])
+                ->where('delivery_status', KnowledgeIngestionOutboxModel::STATUS_DISPATCHING)
+                ->where('lease_owner', $claimOwner)
+                ->where('fencing_token', $fencingToken)
+                ->update([
+                    'delivery_status' => KnowledgeIngestionOutboxModel::STATUS_PUBLISHED,
+                    'lease_owner' => null,
+                    'lease_expires_at' => null,
+                    'published_at' => $databaseNow,
+                    'next_attempt_at' => null,
+                ]);
+
+            if ($published === false
+                || $this->db->affectedRows() !== 1
+            ) {
+                throw new InvalidArgumentException(
+                    'Outbox claim changed during result processing.'
+                );
+            }
 
             $status = (string) $result['overall_status'];
             $jobStatus = $status === 'completed'
@@ -193,12 +257,80 @@ class KnowledgeIndexingResultService
         ];
     }
 
+    public function recordRejectedResult(
+        array $result,
+        string $reason
+    ): void {
+        $operationId = (string) ($result['operation_id'] ?? '');
+        $correlationId = (string) ($result['correlation_id'] ?? '');
+
+        $job = null;
+        $generation = null;
+        if ($operationId !== '') {
+            $job = $this->db->table('knowledge_ingestion_jobs')
+                ->where('operation_id', $operationId)
+                ->get()
+                ->getRowArray();
+        }
+        if ($job !== null
+            && (int) ($job['target_generation_id'] ?? 0) > 0
+        ) {
+            $generation = (new KnowledgeIndexGenerationModel())
+                ->find((int) $job['target_generation_id']);
+        }
+
+        $inserted = (new KnowledgeAuditEventModel())->insert([
+            'event_id' => $this->uuid(),
+            'event_type' => 'KNOWLEDGE_INDEXING_RESULT_REJECTED',
+            'actor_type' => 'SYSTEM',
+            'actor_user_id' => null,
+            'document_id' => $job === null
+                ? null
+                : (int) $job['document_id'],
+            'document_version_id' => $job === null
+                ? null
+                : (int) $job['document_version_id'],
+            'job_id' => $job === null
+                ? null
+                : (int) $job['id'],
+            'generation_id' => $generation === null
+                ? null
+                : (int) $generation['id'],
+            'operation_id' => $operationId !== ''
+                ? $operationId
+                : null,
+            'correlation_id' => $correlationId !== ''
+                ? $correlationId
+                : null,
+            'previous_state' => $job === null
+                ? null
+                : (string) $job['status'],
+            'new_state' => 'REJECTED',
+            'metadata' => json_encode([
+                'reason' => substr($reason, 0, 100),
+            ], JSON_UNESCAPED_SLASHES),
+            'outcome' => 'FAILURE',
+            'failure_code' => 'INDEXING_RESULT_REJECTED',
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        if ($inserted === false) {
+            throw new RuntimeException(
+                'Unable to append rejected indexing result audit.'
+            );
+        }
+    }
+
     private function validateContract(array $result): void
     {
         $required = [
             'contract_version',
             'operation_id',
             'correlation_id',
+            'outbox_event_id',
+            'claim_owner',
+            'fencing_token',
+            'claim_attempt',
             'organization_id',
             'generation_id',
             'collection_name',
@@ -240,6 +372,14 @@ class KnowledgeIndexingResultService
             || $result['operation_id'] === ''
             || ! is_string($result['correlation_id'])
             || $result['correlation_id'] === ''
+            || ! is_string($result['outbox_event_id'])
+            || $result['outbox_event_id'] === ''
+            || ! is_string($result['claim_owner'])
+            || $result['claim_owner'] === ''
+            || ! is_int($result['fencing_token'])
+            || $result['fencing_token'] < 1
+            || ! is_int($result['claim_attempt'])
+            || $result['claim_attempt'] < 1
         ) {
             throw new InvalidArgumentException(
                 'Indexing operation identity is invalid.'
