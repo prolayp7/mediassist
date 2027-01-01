@@ -65,6 +65,36 @@ class PrivateKnowledgeStorageService
         ];
     }
 
+    public function allocateFinalStorageKey(string $extension): string
+    {
+        $this->initializeDirectories();
+        $extension = strtolower(trim($extension));
+
+        if (
+            $extension === ''
+            || preg_match('/\A[a-z0-9]{1,20}\z/', $extension) !== 1
+        ) {
+            throw new InvalidArgumentException(
+                'Invalid knowledge document file extension.'
+            );
+        }
+
+        $directory = $this->resolveConfiguredDirectory(
+            $this->config->originalsDirectory
+        );
+        $fileName = $this->generateAvailableFileName(
+            $extension,
+            $directory
+        );
+
+        return $this->joinRelativeKey(
+            $this->normalizeRelativeKey(
+                $this->config->originalsDirectory
+            ),
+            $fileName
+        );
+    }
+
     public function storeInQuarantine(UploadedFile $file): array
     {
         $this->initializeDirectories();
@@ -84,7 +114,12 @@ class PrivateKnowledgeStorageService
         $this->validateMimeType($extension, $file->getMimeType());
         $this->validateFileSignature($extension, $file->getTempName());
 
-        $fileName = $this->generateAvailableFileName($extension);
+        $fileName = $this->generateAvailableFileName(
+            $extension,
+            $this->resolveConfiguredDirectory(
+                $this->config->quarantineDirectory
+            )
+        );
         $storageKey = $this->joinRelativeKey(
             $this->normalizeRelativeKey(
                 $this->config->quarantineDirectory
@@ -432,12 +467,11 @@ class PrivateKnowledgeStorageService
         }
     }
 
-    private function generateAvailableFileName(string $extension): string
+    private function generateAvailableFileName(
+        string $extension,
+        string $directory
+    ): string
     {
-        $directory = $this->resolveConfiguredDirectory(
-            $this->config->quarantineDirectory
-        );
-
         for ($attempt = 0; $attempt < 20; $attempt++) {
             $fileName = bin2hex(random_bytes(16)) . '.' . $extension;
             $path = $directory . DIRECTORY_SEPARATOR . $fileName;

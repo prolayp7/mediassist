@@ -180,6 +180,18 @@ $routes->group('api/v1', [
         );
     });
 
+    $routes->post(
+        'knowledge/documents',
+        'KnowledgeDocumentController::create',
+        [
+            'filter' => [
+                'auth',
+                'csrf-protection',
+                'knowledge-management',
+            ],
+        ]
+    );
+
     // Stripe verifies this endpoint using the raw request body and signature.
     $routes->post(
         'webhooks/stripe',

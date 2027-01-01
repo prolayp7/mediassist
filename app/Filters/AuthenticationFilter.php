@@ -110,6 +110,7 @@ class AuthenticationFilter implements FilterInterface
         $server['AUTHENTICATED_USER'] = $user;
         $server['AUTHENTICATED_USER_ID'] = $userId;
         $server['AUTHENTICATED_TOKEN_JTI'] = $jti;
+        $server['AUTHENTICATED_TOKEN_USE'] = $claims['token_use'] ?? null;
 
         $request->setGlobal('server', $server);
 

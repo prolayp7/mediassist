@@ -12,7 +12,7 @@ use CodeIgniter\Filters\InvalidChars;
 use CodeIgniter\Filters\PageCache;
 use CodeIgniter\Filters\PerformanceMetrics;
 use CodeIgniter\Filters\SecureHeaders;
-use App\Filters\{AuthenticationFilter,AuthorizationFilter,CsrfProtectionFilter,WebAuthenticationFilter};
+use App\Filters\{AuthenticationFilter,AuthorizationFilter,CsrfProtectionFilter,KnowledgeManagementFilter,WebAuthenticationFilter};
 use App\Filters\WebPermissionFilter;
 
 class Filters extends BaseFilters
@@ -39,6 +39,7 @@ class Filters extends BaseFilters
         'auth'          => AuthenticationFilter::class,
         'permission'    => AuthorizationFilter::class,
         'csrf-protection' => CsrfProtectionFilter::class,
+        'knowledge-management' => KnowledgeManagementFilter::class,
         'web-auth'      => WebAuthenticationFilter::class,
         'web-permission' => WebPermissionFilter::class,
     ];
