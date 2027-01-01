@@ -102,6 +102,7 @@ class DelegatedInternalTokenService
             'correlation_id',
             'expected_sha256',
             'expected_length',
+            'indexing_result_status',
             'chunking_config_fingerprint',
             'embedding_config_fingerprint',
             'vector_config_fingerprint',

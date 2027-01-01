@@ -208,6 +208,14 @@ $routes->group('api/v1', [
         ]
     );
 
+    $routes->post(
+        'internal/knowledge/indexing/results',
+        'InternalIndexingResultController::receive',
+        [
+            'filter' => 'delegated-internal',
+        ]
+    );
+
     // Stripe verifies this endpoint using the raw request body and signature.
     $routes->post(
         'webhooks/stripe',
