@@ -559,7 +559,18 @@ $routes->group('api/v1', [
     });
 
 
+    // MCP Audit Reporting
+    $routes->group('mcp-audit', [
+        'filter' => 'auth',
+    ], static function ($routes) {
+        $routes->get('tool-logs', 'McpAuditReportingController::toolLogs', [
+            'filter' => 'permission:audit.view',
+        ]);
 
+        $routes->get('auth-logs', 'McpAuditReportingController::authLogs', [
+            'filter' => 'permission:audit.view',
+        ]);
+    });
     
 
 });
