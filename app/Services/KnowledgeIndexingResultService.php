@@ -216,6 +216,7 @@ class KnowledgeIndexingResultService
             'qdrant_verification_details',
             'overall_status',
             'completed_at',
+            'indexing_duration_ms',
             'failure_information',
         ];
 
@@ -250,6 +251,7 @@ class KnowledgeIndexingResultService
             || ! is_int($result['expected_chunk_count'])
             || ! is_int($result['indexed_vector_count'])
             || ! is_int($result['failed_chunk_count'])
+            || ! is_int($result['indexing_duration_ms'])
         ) {
             throw new InvalidArgumentException(
                 'Indexing result types are invalid.'
