@@ -144,6 +144,49 @@ class UserManagementServiceTest extends CIUnitTestCase
         $this->assertAuditExists('user.deactivated', $userId);
     }
 
+    public function testAssignRolesNoOpDoesNotInvalidateAuthorization(): void
+    {
+        $userId = $this->createUser('roles-noop@test.local');
+
+        $this->db->table('user_roles')->insert([
+            'user_id' => $userId,
+            'role_id' => $this->roleModel->findBySlug('doctor')['id'],
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        $this->service->assignRoles(
+            $userId,
+            ['doctor'],
+            $this->actorId
+        );
+
+        $user = $this->userModel->find($userId);
+        $this->assertSame(0, (int) $user['token_version']);
+    }
+
+    public function testAssignRolesChangesInvalidateAuthorization(): void
+    {
+        $userId = $this->createUser('roles-change@test.local');
+
+        $this->service->assignRoles(
+            $userId,
+            ['doctor'],
+            $this->actorId
+        );
+
+        $user = $this->userModel->find($userId);
+        $this->assertSame(1, (int) $user['token_version']);
+
+        $this->service->assignRoles(
+            $userId,
+            [],
+            $this->actorId
+        );
+
+        $user = $this->userModel->find($userId);
+        $this->assertSame(2, (int) $user['token_version']);
+    }
+
     public function testAssignRolesSuccessfully(): void
     {
         $userId = $this->createUser('roles@test.local');

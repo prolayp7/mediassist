@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\{PermissionModel,RoleModel};
+use App\Exceptions\AuthorizationException;
 use InvalidArgumentException;
 
 class AuthorizationService
@@ -68,6 +69,61 @@ class AuthorizationService
             $role,
             $this->getUserRoles($userId),
             true
+        );
+    }
+
+    /**
+     * Check whether a user has the explicit Superadmin role.
+     *
+     * This must be used for knowledge-management operations; permission
+     * inheritance alone is not sufficient for management authorization.
+     */
+    public function isSuperAdmin(int $userId): bool
+    {
+        return $this->hasRole(
+            $userId,
+            self::SUPER_ADMIN_ROLE
+        );
+    }
+
+    /**
+     * Require the explicit Superadmin role.
+     *
+     * @throws AuthorizationException
+     */
+    public function requireSuperAdmin(int $userId): void
+    {
+        if (! $this->isSuperAdmin($userId)) {
+            throw new AuthorizationException(
+                'Super Administrator authorization is required.'
+            );
+        }
+    }
+
+    /**
+     * Check general knowledge query authorization.
+     */
+    public function canQueryKnowledge(int $userId): bool
+    {
+        return $this->hasPermission(
+            $userId,
+            'knowledge.query'
+        );
+    }
+
+    /**
+     * Check staff knowledge query authorization.
+     *
+     * Staff scope requires both general query and staff-query permission.
+     */
+    public function canQueryStaffKnowledge(int $userId): bool
+    {
+        return $this->hasAllPermissions(
+            $userId,
+            [
+                'knowledge.query',
+                'knowledge.query.staff',
+            ]
         );
     }
 

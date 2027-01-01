@@ -139,6 +139,16 @@ class PermissionSeeder extends Seeder
                 'slug' => 'knowledge.manage',
                 'module' => 'knowledge',
             ],
+            [
+                'name' => 'Query Knowledge Base',
+                'slug' => 'knowledge.query',
+                'module' => 'knowledge',
+            ],
+            [
+                'name' => 'Query Staff Knowledge Base',
+                'slug' => 'knowledge.query.staff',
+                'module' => 'knowledge',
+            ],
 
             // Audit
             [

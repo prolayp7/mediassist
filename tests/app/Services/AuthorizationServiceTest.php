@@ -74,6 +74,15 @@ final class AuthorizationServiceTest extends CIUnitTestCase
         string $name,
         string $module
     ): int {
+        $existing = $this->db->table('permissions')
+            ->where('slug', $slug)
+            ->get()
+            ->getRowArray();
+
+        if ($existing !== null) {
+            return (int) $existing['id'];
+        }
+
         $this->db->table('permissions')->insert([
             'name' => $name,
             'slug' => $slug,

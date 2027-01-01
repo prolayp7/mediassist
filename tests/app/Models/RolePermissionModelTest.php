@@ -84,6 +84,81 @@ final class RolePermissionModelTest extends CIUnitTestCase
         );
     }
 
+    public function testAssignPermissionInvalidatesRoleUsersAndDuplicateDoesNot(): void
+    {
+        $this->db->table('users')->insert([
+            'name' => 'Role Permission User',
+            'email' => 'role-permission@test.local',
+            'password_hash' => password_hash('Password123!', PASSWORD_DEFAULT),
+            'status' => 'active',
+        ]);
+        $userId = (int) $this->db->insertID();
+
+        $this->db->table('user_roles')->insert([
+            'user_id' => $userId,
+            'role_id' => $this->roleId,
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        $this->assertTrue(
+            $this->rolePermissionModel->assignPermission(
+                $this->roleId,
+                $this->permissionId
+            )
+        );
+
+        $user = $this->db->table('users')
+            ->where('id', $userId)
+            ->get()
+            ->getRowArray();
+        $this->assertSame(1, (int) $user['token_version']);
+
+        $this->assertTrue(
+            $this->rolePermissionModel->assignPermission(
+                $this->roleId,
+                $this->permissionId
+            )
+        );
+
+        $user = $this->db->table('users')
+            ->where('id', $userId)
+            ->get()
+            ->getRowArray();
+        $this->assertSame(1, (int) $user['token_version']);
+    }
+
+    public function testRemovePermissionInvalidatesRoleUsers(): void
+    {
+        $this->db->table('users')->insert([
+            'name' => 'Role Permission Removal User',
+            'email' => 'role-permission-remove@test.local',
+            'password_hash' => password_hash('Password123!', PASSWORD_DEFAULT),
+            'status' => 'active',
+        ]);
+        $userId = (int) $this->db->insertID();
+
+        $this->db->table('user_roles')->insert([
+            'user_id' => $userId,
+            'role_id' => $this->roleId,
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        $this->rolePermissionModel->assignPermission(
+            $this->roleId,
+            $this->permissionId
+        );
+        $this->rolePermissionModel->removePermission(
+            $this->roleId,
+            $this->permissionId
+        );
+
+        $user = $this->db->table('users')
+            ->where('id', $userId)
+            ->get()
+            ->getRowArray();
+        $this->assertSame(2, (int) $user['token_version']);
+    }
+
     public function testRemovePermissionDeletesAssignment(): void
     {
         $this->rolePermissionModel->assignPermission(

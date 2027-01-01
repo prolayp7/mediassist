@@ -62,6 +62,69 @@ final class UserRoleModelTest extends CIUnitTestCase
         );
     }
 
+    public function testAssignRoleInvalidatesAuthorizationAndDuplicateDoesNot(): void
+    {
+        $this->assertTrue(
+            $this->userRoleModel->assignRole(
+                $this->userId,
+                $this->roleId
+            )
+        );
+
+        $user = $this->db->table('users')
+            ->where('id', $this->userId)
+            ->get()
+            ->getRowArray();
+        $this->assertSame(1, (int) $user['token_version']);
+
+        $this->assertTrue(
+            $this->userRoleModel->assignRole(
+                $this->userId,
+                $this->roleId
+            )
+        );
+
+        $user = $this->db->table('users')
+            ->where('id', $this->userId)
+            ->get()
+            ->getRowArray();
+        $this->assertSame(1, (int) $user['token_version']);
+    }
+
+    public function testRemoveRoleInvalidatesAuthorization(): void
+    {
+        $this->userRoleModel->assignRole(
+            $this->userId,
+            $this->roleId
+        );
+
+        $this->assertTrue(
+            $this->userRoleModel->removeRole(
+                $this->userId,
+                $this->roleId
+            )
+        );
+
+        $user = $this->db->table('users')
+            ->where('id', $this->userId)
+            ->get()
+            ->getRowArray();
+        $this->assertSame(2, (int) $user['token_version']);
+
+        $this->assertTrue(
+            $this->userRoleModel->removeRole(
+                $this->userId,
+                $this->roleId
+            )
+        );
+
+        $user = $this->db->table('users')
+            ->where('id', $this->userId)
+            ->get()
+            ->getRowArray();
+        $this->assertSame(2, (int) $user['token_version']);
+    }
+
     public function testAssignRoleDoesNotCreateDuplicateAssignment(): void
     {
         $this->userRoleModel->assignRole(

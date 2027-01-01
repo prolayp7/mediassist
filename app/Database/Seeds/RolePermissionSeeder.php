@@ -3,7 +3,6 @@
 namespace App\Database\Seeds;
 
 use CodeIgniter\Database\Seeder;
-
 class RolePermissionSeeder extends Seeder
 {
     public function run()
@@ -40,8 +39,9 @@ class RolePermissionSeeder extends Seeder
 
                 'reports.view',
                 'settings.manage',
-                'knowledge.manage',
                 'audit.view',
+                'knowledge.query',
+                'knowledge.query.staff',
             ],
 
             'doctor' => [
@@ -50,6 +50,8 @@ class RolePermissionSeeder extends Seeder
                 'appointments.view',
                 'consultations.view',
                 'consultations.manage',
+                'knowledge.query',
+                'knowledge.query.staff',
             ],
 
             'patient' => [
@@ -57,6 +59,7 @@ class RolePermissionSeeder extends Seeder
                 'appointments.view',
                 'appointments.create',
                 'appointments.cancel',
+                'knowledge.query',
             ],
         ];
 
@@ -114,8 +117,102 @@ class RolePermissionSeeder extends Seeder
                         'permission_id' => $permissionId,
                         'created_at'    => date('Y-m-d H:i:s'),
                     ]);
+                    if (str_starts_with($permissionSlug, 'knowledge.')) {
+                        $this->invalidateUsersForRole($roleId);
+                    }
                 }
             }
         }
+
+        // Remove management access from every non-Superadmin role.
+        $managePermission = $this->db->table('permissions')
+            ->where('slug', 'knowledge.manage')
+            ->get()
+            ->getRowArray();
+
+        $patientRole = $this->db->table('roles')
+            ->where('slug', 'patient')
+            ->get()
+            ->getRowArray();
+
+        $staffQueryPermission = $this->db->table('permissions')
+            ->where('slug', 'knowledge.query.staff')
+            ->get()
+            ->getRowArray();
+
+        if ($managePermission !== null) {
+            $managePermissionId = (int) $managePermission['id'];
+
+            $nonSuperAdminRoles = $this->db->table('roles')
+                ->where('slug !=', 'super-admin')
+                ->get()
+                ->getResultArray();
+
+            foreach ($nonSuperAdminRoles as $role) {
+                $existing = $this->db->table('role_permissions')
+                    ->where('role_id', (int) $role['id'])
+                    ->where('permission_id', $managePermissionId)
+                    ->get()
+                    ->getRowArray();
+
+                if ($existing !== null) {
+                    $this->db->table('role_permissions')
+                        ->where('role_id', (int) $role['id'])
+                        ->where('permission_id', $managePermissionId)
+                        ->delete();
+                    $this->invalidateUsersForRole((int) $role['id']);
+                }
+            }
+        }
+
+        // Patient users must never receive staff knowledge scope.
+        if (
+            $patientRole !== null
+            && $staffQueryPermission !== null
+        ) {
+            $existing = $this->db->table('role_permissions')
+                ->where('role_id', (int) $patientRole['id'])
+                ->where('permission_id', (int) $staffQueryPermission['id'])
+                ->get()
+                ->getRowArray();
+
+            if ($existing !== null) {
+                $this->db->table('role_permissions')
+                    ->where('role_id', (int) $patientRole['id'])
+                    ->where('permission_id', (int) $staffQueryPermission['id'])
+                    ->delete();
+                $this->invalidateUsersForRole((int) $patientRole['id']);
+            }
+        }
+
+    }
+
+    private function invalidateUsersForRole(int $roleId): void
+    {
+        $assignments = $this->db->table('user_roles')
+            ->select('user_id')
+            ->where('role_id', $roleId)
+            ->get()
+            ->getResultArray();
+
+        $userIds = array_values(array_unique(
+            array_map(
+                static fn (array $row): int => (int) $row['user_id'],
+                $assignments
+            )
+        ));
+
+        if ($userIds === []) {
+            return;
+        }
+
+        $this->db->table('users')
+            ->whereIn('id', $userIds)
+            ->set(
+                'token_version',
+                'COALESCE(token_version, 0) + 1',
+                false
+            )
+            ->update();
     }
 }

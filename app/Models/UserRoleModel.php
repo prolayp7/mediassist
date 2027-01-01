@@ -32,11 +32,34 @@ class UserRoleModel extends Model
             return true;
         }
 
-        return $this->insert([
-            'user_id'    => $userId,
-            'role_id'    => $roleId,
-            'created_at' => date('Y-m-d H:i:s'),
-        ]) !== false;
+        $this->db->transBegin();
+
+        try {
+            $inserted = $this->insert([
+                'user_id'    => $userId,
+                'role_id'    => $roleId,
+                'created_at' => date('Y-m-d H:i:s'),
+            ], true);
+
+            if (! $inserted) {
+                throw new \RuntimeException(
+                    'Unable to assign role.'
+                );
+            }
+
+            $this->invalidateUser($userId);
+
+            if (! $this->db->transCommit()) {
+                throw new \RuntimeException(
+                    'Unable to commit role assignment.'
+                );
+            }
+
+            return true;
+        } catch (\Throwable $exception) {
+            $this->db->transRollback();
+            throw $exception;
+        }
     }
 
     /**
@@ -44,8 +67,51 @@ class UserRoleModel extends Model
      */
     public function removeRole(int $userId, int $roleId): bool
     {
-        return $this->where('user_id', $userId)
+        $existing = $this->where('user_id', $userId)
             ->where('role_id', $roleId)
-            ->delete() !== false;
+            ->first();
+
+        if (! $existing) {
+            return true;
+        }
+
+        $this->db->transBegin();
+
+        try {
+            $deleted = $this->where('user_id', $userId)
+                ->where('role_id', $roleId)
+                ->delete();
+
+            if ($deleted === false) {
+                throw new \RuntimeException(
+                    'Unable to remove role.'
+                );
+            }
+
+            $this->invalidateUser($userId);
+
+            if (! $this->db->transCommit()) {
+                throw new \RuntimeException(
+                    'Unable to commit role removal.'
+                );
+            }
+
+            return true;
+        } catch (\Throwable $exception) {
+            $this->db->transRollback();
+            throw $exception;
+        }
+    }
+
+    private function invalidateUser(int $userId): void
+    {
+        $this->db->table('users')
+            ->where('id', $userId)
+            ->set(
+                'token_version',
+                'COALESCE(token_version, 0) + 1',
+                false
+            )
+            ->update();
     }
 }

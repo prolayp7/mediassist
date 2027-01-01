@@ -320,6 +320,16 @@ class UserManagementService
         $roleSlugs = $this->normalizeRoleSlugs($roleSlugs);
         $this->validateRolesExist($roleSlugs);
 
+        $normalizedOldRoles = array_values($oldRoles);
+        $normalizedNewRoles = array_values($roleSlugs);
+        sort($normalizedOldRoles);
+        sort($normalizedNewRoles);
+
+        // Avoid invalidating existing authorization for a no-op role update.
+        if ($normalizedOldRoles === $normalizedNewRoles) {
+            return $this->getUser($userId);
+        }
+
         $this->db->transBegin();
 
         try {
@@ -330,11 +340,22 @@ class UserManagementService
             foreach ($roleSlugs as $roleSlug) {
                 $role = $this->roleModel->findBySlug($roleSlug);
 
-                $this->userRoleModel->assignRole(
-                    $userId,
-                    (int) $role['id']
-                );
+                $this->db->table('user_roles')->insert([
+                    'user_id' => $userId,
+                    'role_id' => (int) $role['id'],
+                    'created_at' => date('Y-m-d H:i:s'),
+                ]);
             }
+
+            // Role changes invalidate previously issued application/RAG context.
+            $this->db->table('users')
+                ->where('id', $userId)
+                ->set(
+                    'token_version',
+                    'COALESCE(token_version, 0) + 1',
+                    false
+                )
+                ->update();
 
             $this->auditLogService->record(
                 actorUserId: $actorUserId,
