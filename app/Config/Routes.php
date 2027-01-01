@@ -200,6 +200,14 @@ $routes->group('api/v1', [
         ]
     );
 
+    $routes->post(
+        'internal/knowledge/generations/authorize',
+        'InternalGenerationAuthorizationController::verify',
+        [
+            'filter' => 'delegated-internal',
+        ]
+    );
+
     // Stripe verifies this endpoint using the raw request body and signature.
     $routes->post(
         'webhooks/stripe',

@@ -99,17 +99,30 @@ class DelegatedInternalAuthenticationFilter implements FilterInterface
         );
         $scope = $claims['scope'] ?? null;
         $context = $claims['context'] ?? null;
+        $audience = (string) ($claims['aud'] ?? '');
 
         if (
             ($claims['iss'] ?? null) !== $issuer
             || ($claims['sub'] ?? null) !== $subject
-            || ($claims['aud'] ?? null)
-            !== 'mediassist-ai-rag-file'
             || ($claims['token_type'] ?? null) !== 'knowledge'
             || ! is_array($scope)
             || $scope !== ['knowledge:file:read']
             || ! is_array($context)
         ) {
+            return $this->unauthorized();
+        }
+
+        if ($scope === ['knowledge:file:read']) {
+            if ($audience !== 'mediassist-ai-rag-file') {
+                return $this->unauthorized();
+            }
+            $routeType = 'file';
+        } elseif ($scope === ['knowledge:generation:verify']) {
+            if ($audience !== 'mediassist-ai-rag-generation') {
+                return $this->unauthorized();
+            }
+            $routeType = 'generation';
+        } else {
             return $this->unauthorized();
         }
 
@@ -124,21 +137,28 @@ class DelegatedInternalAuthenticationFilter implements FilterInterface
         if (
             (string) ($context['organization_id'] ?? '')
             !== $organizationId
-            || (string) ($context['document_id'] ?? '')
-            !== (string) $documentId
-            || (string) ($context['document_version_id'] ?? '')
-            !== (string) $versionId
-            || ! is_string($context['expected_sha256'] ?? null)
-            || preg_match(
-                '/\A[a-f0-9]{64}\z/i',
-                $context['expected_sha256']
-            ) !== 1
-            || ! is_int($context['expected_length'] ?? null)
-            || $context['expected_length'] <= 0
             || ! is_string($claims['operation_id'] ?? null)
             || trim((string) $claims['operation_id']) === ''
         ) {
             return $this->forbidden();
+        }
+
+        if ($routeType === 'file') {
+            if (
+                (string) ($context['document_id'] ?? '')
+                !== (string) $documentId
+                || (string) ($context['document_version_id'] ?? '')
+                !== (string) $versionId
+                || ! is_string($context['expected_sha256'] ?? null)
+                || preg_match(
+                    '/\A[a-f0-9]{64}\z/i',
+                    $context['expected_sha256']
+                ) !== 1
+                || ! is_int($context['expected_length'] ?? null)
+                || $context['expected_length'] <= 0
+            ) {
+                return $this->forbidden();
+            }
         }
 
         $server = $request->getServer();

@@ -1503,10 +1503,7 @@ class AppointmentService
     private function lockAppointment(int $appointmentId): array
     {
         $appointment = $this->db->query(
-            'SELECT *
-            FROM appointments
-            WHERE id = ?
-            FOR UPDATE',
+            'SELECT * FROM appointments WHERE id = ? FOR UPDATE',
             [$appointmentId]
         )->getRowArray();
 

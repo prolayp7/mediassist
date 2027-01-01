@@ -5,8 +5,7 @@ namespace App\Services;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use RuntimeException;
-use Stripe\Exception\ApiErrorException;
-use Stripe\Exception\InvalidRequestException;
+use Stripe\Exception\{ApiErrorException,InvalidRequestException};
 use Stripe\StripeClient;
 use Throwable;
 
