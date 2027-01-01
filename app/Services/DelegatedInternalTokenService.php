@@ -75,6 +75,9 @@ class DelegatedInternalTokenService
             'token_type' => self::TOKEN_TYPE,
             'operation_id' => $operationId,
             'context' => $this->sanitizeContext($context),
+            'roles' => [],
+            'permission_version' => 1,
+            'user_status' => 'active',
         ];
 
         return JWT::encode(
@@ -97,6 +100,8 @@ class DelegatedInternalTokenService
             'generation_id',
             'collection_name',
             'correlation_id',
+            'expected_sha256',
+            'expected_length',
         ];
 
         return array_intersect_key($context, array_flip($allowed));

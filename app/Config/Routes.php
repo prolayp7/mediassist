@@ -192,6 +192,14 @@ $routes->group('api/v1', [
         ]
     );
 
+    $routes->get(
+        'internal/knowledge/documents/(:num)/versions/(:num)/file',
+        'InternalKnowledgeFileController::read/$1/$2',
+        [
+            'filter' => 'delegated-internal',
+        ]
+    );
+
     // Stripe verifies this endpoint using the raw request body and signature.
     $routes->post(
         'webhooks/stripe',

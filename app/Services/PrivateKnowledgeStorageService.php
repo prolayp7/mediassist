@@ -182,6 +182,67 @@ class PrivateKnowledgeStorageService
         );
     }
 
+    public function openVerifiedOriginal(
+        string $relativeStorageKey,
+        string $expectedSha256,
+        int $expectedLength
+    ): array {
+        $this->validateSha256($expectedSha256);
+        $this->assertAllowedStorageKey(
+            $relativeStorageKey,
+            $this->config->originalsDirectory
+        );
+
+        $path = $this->privatePath($relativeStorageKey);
+        $this->assertNoSymlinkComponents($path);
+        $this->assertSafeRegularFile($path);
+
+        $stat = stat($path);
+        $actualLength = $stat === false
+            ? null
+            : (int) $stat['size'];
+
+        if ($actualLength !== $expectedLength) {
+            throw new InvalidArgumentException(
+                'Knowledge document length does not match.'
+            );
+        }
+
+        $handle = fopen($path, 'rb');
+        if ($handle === false) {
+            throw new RuntimeException(
+                'Unable to open authorized knowledge document.'
+            );
+        }
+
+        $hash = hash_init('sha256');
+        if (! hash_update_stream($hash, $handle)) {
+            fclose($handle);
+            throw new RuntimeException(
+                'Unable to verify authorized knowledge document.'
+            );
+        }
+        $actualHash = hash_final($hash);
+
+        if (! hash_equals(
+            strtolower($expectedSha256),
+            $actualHash
+        )) {
+            fclose($handle);
+            throw new InvalidArgumentException(
+                'Knowledge document hash does not match.'
+            );
+        }
+
+        rewind($handle);
+
+        return [
+            'handle' => $handle,
+            'sha256' => $actualHash,
+            'length' => $actualLength,
+        ];
+    }
+
     public function inspectStorageState(
         string $quarantineStorageKey,
         string $finalStorageKey,
