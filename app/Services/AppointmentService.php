@@ -1475,22 +1475,6 @@ class AppointmentService
     }
 
     /**
-     * Determine if a database exception is due to a duplicate key constraint violation.
-     *
-     * @param Throwable $exception The exception to check.
-     * @return bool True if the exception is a duplicate key violation, false otherwise.
-     */
-    private function isDuplicateKeyException(Throwable $exception): bool
-    {
-        $message = strtolower($exception->getMessage());
-
-        return (int) $exception->getCode() === 1062
-            || str_contains($message, 'duplicate entry')
-            || str_contains($message, '1062');
-    }
-
-
-    /**
      * Lock an appointment for update to prevent concurrent modifications.
      *
      * This method should be called within a transaction to ensure that the appointment
