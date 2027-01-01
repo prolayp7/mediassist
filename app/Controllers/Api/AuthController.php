@@ -1147,7 +1147,8 @@ class AuthController extends BaseController
             'value' => $token,
             'expire' => (int) env('REFRESH_TOKEN_TTL', 604800),
             'path' => self::REFRESH_COOKIE_PATH,
-            'secure' => $this->request->isSecure(),
+            'secure' => config(\Config\Cookie::class)->secure
+                || $this->request->isSecure(),
             'httponly' => true,
             'samesite' => 'Lax',
         ]);
@@ -1427,7 +1428,8 @@ class AuthController extends BaseController
             'value' => $token,
             'expire' => max(1, $expiresIn),
             'path' => '/',
-            'secure' => $this->request->isSecure(),
+            'secure' => config(\Config\Cookie::class)->secure
+                || $this->request->isSecure(),
             'httponly' => true,
             'samesite' => 'Lax',
         ]);
