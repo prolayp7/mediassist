@@ -18,7 +18,7 @@ class KnowledgeStorageOperationModel extends Model
      * Allowed transitions:
      * pending_promotion -> promoting|failed|cleanup_pending
      * promoting -> promoted|failed|cleanup_pending
-     * failed -> pending_promotion|cleanup_pending
+     * failed -> pending_promotion|promoting|cleanup_pending
      * promoted -> cleanup_pending
      * cleanup_pending -> promoted|failed
      */
@@ -38,6 +38,7 @@ class KnowledgeStorageOperationModel extends Model
         ],
         self::STATUS_FAILED => [
             self::STATUS_PENDING_PROMOTION,
+            self::STATUS_PROMOTING,
             self::STATUS_CLEANUP_PENDING,
         ],
         self::STATUS_CLEANUP_PENDING => [

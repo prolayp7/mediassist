@@ -106,6 +106,13 @@ class KnowledgeDocumentUploadService
                 ->orderBy('id', 'DESC')
                 ->first();
 
+            if ($existingJob === null) {
+                throw new InvalidArgumentException(
+                    'The promoted upload has not completed ingestion preparation.',
+                    self::ERROR_CONFLICT
+                );
+            }
+
             return [
                 'document_id' => (int) $existing['document_id'],
                 'document_version_id' => (int) $existing['document_version_id'],
@@ -272,6 +279,26 @@ class KnowledgeDocumentUploadService
 
             throw new RuntimeException(
                 'Knowledge document promotion failed.'
+            );
+        }
+
+        if (
+            ! $this->storageService->verifyExistingFileHash(
+                $finalStorageKey,
+                $quarantine['sha256']
+            )
+        ) {
+            $this->recordStorageFailure(
+                $operationDbId,
+                $operationId,
+                $documentId,
+                $versionId,
+                $actorUserId,
+                'FINAL_HASH_MISMATCH'
+            );
+
+            throw new RuntimeException(
+                'Knowledge document promotion verification failed.'
             );
         }
 
