@@ -172,6 +172,11 @@ final class RagKnowledgePermissionMigrationTest extends CIUnitTestCase
             'permission_id' => $permissionIds['knowledge.manage'],
             'created_at' => date('Y-m-d H:i:s'),
         ]);
+        $this->db->table('role_permissions')->ignore(true)->insert([
+            'role_id' => $roleIds['admin'],
+            'permission_id' => $permissionIds['unrelated.manage'],
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
 
         $migration = new AddRagKnowledgePermissions();
         $migration->up();

@@ -197,7 +197,7 @@ class DoctorSeeder extends Seeder
             );
         }
 
-        $this->db->table('users')
+        $updated = $this->db->table('users')
             ->where('id', $userId)
             ->set(
                 'token_version',
@@ -205,6 +205,12 @@ class DoctorSeeder extends Seeder
                 false
             )
             ->update();
+
+        if ($updated === false) {
+            throw new RuntimeException(
+                'Unable to invalidate authorization after doctor role seeding.'
+            );
+        }
     }
 
     private function ensureSpecializations(): array

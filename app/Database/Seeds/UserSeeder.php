@@ -67,11 +67,32 @@ class UserSeeder extends Seeder
             ->countAllResults();
 
         if (!$existingAssignment) {
-            $db->table('user_roles')->insert([
+            $assigned = $db->table('user_roles')->insert([
                 'user_id'    => $userId,
                 'role_id'    => $role['id'],
                 'created_at' => date('Y-m-d H:i:s'),
             ]);
+
+            if (! $assigned) {
+                throw new RuntimeException(
+                    'Failed to assign Super Admin role.'
+                );
+            }
+
+            $updated = $db->table('users')
+                ->where('id', $userId)
+                ->set(
+                    'token_version',
+                    'COALESCE(token_version, 0) + 1',
+                    false
+                )
+                ->update();
+
+            if ($updated === false) {
+                throw new RuntimeException(
+                    'Failed to invalidate existing authorization after Super Admin role assignment.'
+                );
+            }
 
             $db->table('users')
                 ->where('id', $userId)

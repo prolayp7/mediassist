@@ -60,13 +60,19 @@ class AddDoctorAvailabilityManagePermission extends Migration
                 ->getRowArray();
 
             if ($assignment === null) {
-                $this->db
+                $inserted = $this->db
                     ->table('role_permissions')
                     ->insert([
                         'role_id' => $roleId,
                         'permission_id' => $permissionId,
                         'created_at' => $now,
                     ]);
+
+                if (! $inserted) {
+                    throw new RuntimeException(
+                        'Unable to assign doctor availability permission.'
+                    );
+                }
 
                 $userIds = $this->db->table('user_roles')
                     ->select('user_id')
@@ -82,7 +88,7 @@ class AddDoctorAvailabilityManagePermission extends Migration
                 ));
 
                 if ($ids !== []) {
-                    $this->db->table('users')
+                    $updated = $this->db->table('users')
                         ->whereIn('id', $ids)
                         ->set(
                             'token_version',
@@ -90,6 +96,12 @@ class AddDoctorAvailabilityManagePermission extends Migration
                             false
                         )
                         ->update();
+
+                    if ($updated === false) {
+                        throw new RuntimeException(
+                            'Unable to invalidate users after doctor availability permission assignment.'
+                        );
+                    }
                 }
             }
         }
@@ -120,10 +132,16 @@ class AddDoctorAvailabilityManagePermission extends Migration
             )
         ));
 
-        $this->db
+        $deletedAssignments = $this->db
             ->table('role_permissions')
             ->where('permission_id', $permissionId)
             ->delete();
+
+        if ($deletedAssignments === false) {
+            throw new RuntimeException(
+                'Unable to remove doctor availability role assignments.'
+            );
+        }
 
         foreach ($roleIds as $roleId) {
             $userIds = $this->db->table('user_roles')
@@ -140,7 +158,7 @@ class AddDoctorAvailabilityManagePermission extends Migration
             ));
 
             if ($ids !== []) {
-                $this->db->table('users')
+                $updated = $this->db->table('users')
                     ->whereIn('id', $ids)
                     ->set(
                         'token_version',
@@ -148,12 +166,24 @@ class AddDoctorAvailabilityManagePermission extends Migration
                         false
                     )
                     ->update();
+
+                if ($updated === false) {
+                    throw new RuntimeException(
+                        'Unable to invalidate users after doctor availability permission rollback.'
+                    );
+                }
             }
         }
 
-        $this->db
+        $deletedPermission = $this->db
             ->table('permissions')
             ->where('id', (int) $permission['id'])
             ->delete();
+
+        if ($deletedPermission === false) {
+            throw new RuntimeException(
+                'Unable to remove doctor availability permission.'
+            );
+        }
     }
 }

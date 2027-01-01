@@ -5,6 +5,7 @@ namespace Tests\App\Services;
 use App\Exceptions\AuthorizationException;
 use App\Models\PermissionModel;
 use App\Models\RoleModel;
+use App\Models\UserRoleModel;
 use App\Services\AuthorizationService;
 use CodeIgniter\Test\CIUnitTestCase;
 use CodeIgniter\Test\DatabaseTestTrait;
@@ -58,6 +59,8 @@ final class RagAuthorizationServiceTest extends CIUnitTestCase
                 'rag-doctor-staff-missing@example.invalid',
                 'rag-admin-with-manage@example.invalid',
                 'rag-super-removal@example.invalid',
+                'rag-doctor-with-manage@example.invalid',
+                'rag-patient-with-manage@example.invalid',
             ] as $email
         ) {
             $this->db->table('users')
@@ -91,6 +94,21 @@ final class RagAuthorizationServiceTest extends CIUnitTestCase
         $this->assignPermission($doctorUser, $roleIds['doctor'], $permissionIds['knowledge.query']);
         $this->assignPermission($doctorUser, $roleIds['doctor'], $permissionIds['knowledge.query.staff']);
         $this->assignPermission($patientUser, $roleIds['patient'], $permissionIds['knowledge.query']);
+
+        $this->assertSame(
+            1,
+            $this->db->table('role_permissions')
+                ->where('role_id', $roleIds['patient'])
+                ->where('permission_id', $permissionIds['knowledge.query'])
+                ->countAllResults()
+        );
+        $this->assertSame(
+            0,
+            $this->db->table('role_permissions')
+                ->where('role_id', $roleIds['patient'])
+                ->where('permission_id', $permissionIds['knowledge.query.staff'])
+                ->countAllResults()
+        );
 
         $this->assertTrue($this->authorizationService->isSuperAdmin($superAdminUser));
         $this->authorizationService->requireSuperAdmin($superAdminUser);
@@ -132,14 +150,49 @@ final class RagAuthorizationServiceTest extends CIUnitTestCase
             $this->authorizationService->isSuperAdmin($superAdminUser)
         );
 
-        $this->db->table('user_roles')
-            ->where('user_id', $superAdminUser)
-            ->where('role_id', $roleIds['super-admin'])
-            ->delete();
+        $userRoleModel = new UserRoleModel();
+        $this->assertTrue(
+            $userRoleModel->removeRole(
+                $superAdminUser,
+                $roleIds['super-admin']
+            )
+        );
 
         $this->assertFalse(
             $this->authorizationService->isSuperAdmin($superAdminUser)
         );
+    }
+
+    public function testDoctorWithKnowledgeManageCannotRequireSuperAdmin(): void
+    {
+        $roleIds = $this->createRoles();
+        $permissionIds = $this->createKnowledgePermissions();
+        $doctorUser = $this->createUser('rag-doctor-with-manage@example.invalid');
+        $this->assignRole($doctorUser, $roleIds['doctor']);
+        $this->assignPermission(
+            $doctorUser,
+            $roleIds['doctor'],
+            $permissionIds['knowledge.manage']
+        );
+
+        $this->expectException(AuthorizationException::class);
+        $this->authorizationService->requireSuperAdmin($doctorUser);
+    }
+
+    public function testPatientWithKnowledgeManageCannotRequireSuperAdmin(): void
+    {
+        $roleIds = $this->createRoles();
+        $permissionIds = $this->createKnowledgePermissions();
+        $patientUser = $this->createUser('rag-patient-with-manage@example.invalid');
+        $this->assignRole($patientUser, $roleIds['patient']);
+        $this->assignPermission(
+            $patientUser,
+            $roleIds['patient'],
+            $permissionIds['knowledge.manage']
+        );
+
+        $this->expectException(AuthorizationException::class);
+        $this->authorizationService->requireSuperAdmin($patientUser);
     }
 
     public function testRequireSuperAdminRejectsAdmin(): void
