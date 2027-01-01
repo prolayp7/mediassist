@@ -23,38 +23,47 @@ $routes->get('reset-password', 'Home::resetPassword');
 
 // Admin pages
 $routes->get('admin/profile', 'Admin\Profile::index', [
-    'filter' => 'web-auth',
+    'filter' => [
+        'web-auth',
+        'web-permission:users.view',
+    ],
 ]);
 
 $routes->get('admin/patients', 'Admin\Patients::index', [
-    'filter' => 'web-auth',
+    'filter' => [
+        'web-auth',
+        'web-permission:users.view',
+    ],
 ]);
 
 $routes->get('admin/doctors', 'Admin\Doctors::index', [
     'filter' => [
         'web-auth',
-        'permission:doctors.manage',
+        'web-permission:users.view',
+        'web-permission:doctors.manage',
     ],
 ]);
 
 $routes->get('admin/consultations', 'Admin\Consultations::index', [
     'filter' => [
         'web-auth',
-        'permission:appointments.view',
+        'web-permission:users.view',
+        'web-permission:appointments.view',
     ],
 ]);
 
 $routes->get('admin/mcp-audit', 'Admin\McpAudit::index', [
     'filter' => [
         'web-auth',
-        'permission:audit.view',
+        'web-permission:users.view',
+        'web-permission:audit.view',
     ],
 ]);
 
 $routes->get('doctor/consultations', 'Doctor\Consultations::index', [
     'filter' => [
         'web-auth',
-        'permission:appointments.view',
+        'web-permission:appointments.view',
     ],
 ]);
 

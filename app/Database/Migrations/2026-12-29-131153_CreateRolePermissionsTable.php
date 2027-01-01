@@ -39,22 +39,6 @@ class CreateRolePermissionsTable extends Migration
             'uq_role_permissions_role_permission'
         );
 
-        $this->forge->addForeignKey(
-            'role_id',
-            'roles',
-            'id',
-            'CASCADE',
-            'CASCADE'
-        );
-
-        $this->forge->addForeignKey(
-            'permission_id',
-            'permissions',
-            'id',
-            'CASCADE',
-            'CASCADE'
-        );
-
         $this->forge->createTable('role_permissions');
     }
 

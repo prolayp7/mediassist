@@ -40,22 +40,6 @@ class CreateUserRolesTable extends Migration
         );
 
 
-        $this->forge->addForeignKey(
-            'user_id',
-            'users',
-            'id',
-            'CASCADE',
-            'CASCADE'
-        );
-
-        $this->forge->addForeignKey(
-            'role_id',
-            'roles',
-            'id',
-            'CASCADE',
-            'CASCADE'
-        );
-
         $this->forge->createTable('user_roles');
     }
 

@@ -25,6 +25,7 @@ class RolePermissionSeeder extends Seeder
 
                 'doctors.view',
                 'doctors.manage',
+                'doctor.availability.manage',
 
                 'patients.view',
                 'patients.manage',

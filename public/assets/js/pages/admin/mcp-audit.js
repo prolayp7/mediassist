@@ -10,7 +10,11 @@
         introspection_error: 'Introspection error'
     };
     const sensitiveFieldPattern =
-        /password|passphrase|secret|token|credential|authorization|cookie|api[_-]?key|email|phone|mobile|address|date[_-]?of[_-]?birth|dob|patient|diagnos|medical|health|ssn|national[_-]?id/i;
+        /password|passphrase|secret|token|credential|authorization|cookie|api[_-]?key|email|phone|mobile|address|date[_-]?of[_-]?birth|dob|patient|(?:first|last|full|given|family|user)[_-]?name|name|diagnos|medical|health|ssn|national[_-]?id/i;
+    const sensitiveTextFieldPattern =
+        /("?(?:password|passphrase|secret|access[_ -]?token|refresh[_ -]?token|token|credential|authorization|cookie|api[_ -]?key|e-?mail|phone|mobile|address|date[_ -]?of[_ -]?birth|dob|patient(?:[_ -]?(?:name|id|record|details|information|data))?|(?:first|last|full|given|family|user)[_ -]?name|name|diagnos\w*|medical(?:[_ -]?(?:record|history|condition))?|health|ssn|national[_ -]?id|mrn)"?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,;\r\n]+)/gi;
+    const emailAddressPattern =
+        /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
     const logTables = {
         tool: {
             type: 'tool',
@@ -484,10 +488,8 @@
         if (typeof value === 'string') {
             return value
                 .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
-                .replace(
-                    /(access[_ -]?token|refresh[_ -]?token|password|secret|api[_ -]?key)\s*[:=]\s*[^\s,;]+/gi,
-                    '$1=[REDACTED]'
-                );
+                .replace(sensitiveTextFieldPattern, '$1[REDACTED]')
+                .replace(emailAddressPattern, '[REDACTED]');
         }
         return value;
     }

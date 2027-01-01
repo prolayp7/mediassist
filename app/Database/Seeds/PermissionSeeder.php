@@ -66,6 +66,12 @@ class PermissionSeeder extends Seeder
                 'slug' => 'doctors.manage',
                 'module' => 'doctors',
             ],
+            [
+                'name' => 'Manage Doctor Availability',
+                'slug' => 'doctor.availability.manage',
+                'module' => 'doctor',
+                'description' => 'Create, update, and manage doctor availability schedules and exceptions.',
+            ],
 
             // Patients
             [

@@ -48,30 +48,26 @@ class AddDoctorAvailabilityManagePermission extends Migration
             ->get()
             ->getRowArray();
 
-        if ($adminRole === null) {
-            throw new RuntimeException(
-                'Admin role does not exist.'
-            );
-        }
+        if ($adminRole !== null) {
+            $roleId = (int) $adminRole['id'];
 
-        $roleId = (int) $adminRole['id'];
-
-        // Avoid duplicate role-permission assignments.
-        $assignment = $this->db
-            ->table('role_permissions')
-            ->where('role_id', $roleId)
-            ->where('permission_id', $permissionId)
-            ->get()
-            ->getRowArray();
-
-        if ($assignment === null) {
-            $this->db
+            // Avoid duplicate role-permission assignments.
+            $assignment = $this->db
                 ->table('role_permissions')
-                ->insert([
-                    'role_id' => $roleId,
-                    'permission_id' => $permissionId,
-                    'created_at' => $now,
-                ]);
+                ->where('role_id', $roleId)
+                ->where('permission_id', $permissionId)
+                ->get()
+                ->getRowArray();
+
+            if ($assignment === null) {
+                $this->db
+                    ->table('role_permissions')
+                    ->insert([
+                        'role_id' => $roleId,
+                        'permission_id' => $permissionId,
+                        'created_at' => $now,
+                    ]);
+            }
         }
     }
 
@@ -87,19 +83,10 @@ class AddDoctorAvailabilityManagePermission extends Migration
             return;
         }
 
-        $adminRole = $this->db
-            ->table('roles')
-            ->where('slug', 'admin')
-            ->get()
-            ->getRowArray();
-
-        if ($adminRole !== null) {
-            $this->db
-                ->table('role_permissions')
-                ->where('role_id', (int) $adminRole['id'])
-                ->where('permission_id', (int) $permission['id'])
-                ->delete();
-        }
+        $this->db
+            ->table('role_permissions')
+            ->where('permission_id', (int) $permission['id'])
+            ->delete();
 
         $this->db
             ->table('permissions')

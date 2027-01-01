@@ -13,6 +13,7 @@ use CodeIgniter\Filters\PageCache;
 use CodeIgniter\Filters\PerformanceMetrics;
 use CodeIgniter\Filters\SecureHeaders;
 use App\Filters\{AuthenticationFilter,AuthorizationFilter,CsrfProtectionFilter,WebAuthenticationFilter};
+use App\Filters\WebPermissionFilter;
 
 class Filters extends BaseFilters
 {
@@ -39,6 +40,7 @@ class Filters extends BaseFilters
         'permission'    => AuthorizationFilter::class,
         'csrf-protection' => CsrfProtectionFilter::class,
         'web-auth'      => WebAuthenticationFilter::class,
+        'web-permission' => WebPermissionFilter::class,
     ];
 
     /**
