@@ -22,6 +22,7 @@ API; the MCP server does not currently call the AI service directly.
 
 - [Project objectives](#1-project-objectives)
 - [Repository architecture and diagrams](#2-repository-architecture)
+- [MCP Inspector screenshots](#mcp-inspector-screenshots)
 - [Project structure and file responsibilities](#26-project-structure-and-file-responsibilities)
 - [Database design and migrations](#3-database-design)
 - [Seeders and models](#5-database-seeders)
@@ -115,6 +116,15 @@ flowchart LR
     AI -->|embeddings, when enabled| Gemini["Gemini"]
     AI -->|vector read/write| Qdrant[("Qdrant")]
 ```
+
+#### MCP Inspector screenshots
+
+The MCP Inspector connection exposes the seven registered tools. The status
+tool screenshot shows a successful diagnostic response.
+
+![MediAssist MCP tools connected in MCP Inspector](screenshots/mcp_tools_connected_in_mcp_inspector.png)
+
+![Successful MCP server status tool result](screenshots/mcp_server_status_through_mcp_tool.png)
 
 ### 2.5 Architecture Decisions and Request Flows
 
