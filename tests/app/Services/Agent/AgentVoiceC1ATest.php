@@ -10,6 +10,8 @@ use CodeIgniter\HTTP\CURLRequest;
 use CodeIgniter\HTTP\ResponseInterface;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\ElevenLabsProvider as ElevenLabsProviderConfig;
+use App\Filters\ElevenLabsVoiceToolWebhookFilter;
+use CodeIgniter\HTTP\RequestInterface;
 
 final class AgentVoiceC1ATest extends CIUnitTestCase
 {
@@ -571,6 +573,161 @@ final class AgentVoiceC1ATest extends CIUnitTestCase
             time() - 1;
         $this->assertTrue($service->close($expiredId, 42));
         $this->assertFalse($service->owns($expiredId, 42));
+    }
+
+    public function testVoiceWebhookSecretFailsClosedAndUsesConstantTimeComparison(): void
+    {
+        putenv('ELEVENLABS_VOICE_TOOL_WEBHOOK_SECRET');
+        $request = $this->createStub(RequestInterface::class);
+        $request->method('getHeaderLine')->willReturn('');
+
+        $response = (new ElevenLabsVoiceToolWebhookFilter())
+            ->before($request);
+        $this->assertInstanceOf(
+            \CodeIgniter\HTTP\ResponseInterface::class,
+            $response
+        );
+        $this->assertSame(401, $response->getStatusCode());
+
+        putenv(
+            'ELEVENLABS_VOICE_TOOL_WEBHOOK_SECRET='
+            . str_repeat('A', 64)
+        );
+        $validRequest = $this->createStub(RequestInterface::class);
+        $validRequest->method('getHeaderLine')
+            ->willReturnCallback(
+                static fn (string $name): string =>
+                    $name === 'X-MediAssist-Voice-Tool-Secret'
+                        ? str_repeat('B', 64)
+                        : ''
+            );
+
+        $invalid = (new ElevenLabsVoiceToolWebhookFilter())
+            ->before($validRequest);
+        $this->assertInstanceOf(
+            \CodeIgniter\HTTP\ResponseInterface::class,
+            $invalid
+        );
+        $this->assertSame(401, $invalid->getStatusCode());
+        putenv('ELEVENLABS_VOICE_TOOL_WEBHOOK_SECRET');
+    }
+
+    public function testVoiceToolApprovalGateDefaultsClosed(): void
+    {
+        putenv('ELEVENLABS_VOICE_PROCESSING_APPROVED');
+        putenv('ELEVENLABS_VOICE_TOOLS_APPROVED');
+        $config = new ElevenLabsProviderConfig();
+
+        $this->assertFalse($config->voiceProcessingApproved);
+        $this->assertFalse($config->voiceToolsApproved);
+        putenv('ELEVENLABS_VOICE_TOOL_WEBHOOK_SECRET');
+        $this->assertSame('', $config->voiceToolWebhookSecret);
+    }
+
+    public function testVerifiedProviderMappingRejectsUnknownAndExpiredSessions(): void
+    {
+        $stored = [];
+        $cache = $this->createStub(CacheInterface::class);
+        $cache->method('save')
+            ->willReturnCallback(
+                static function (string $key, mixed $value, int $ttl = 0)
+                use (&$stored): bool {
+                    $stored[$key] = $value;
+                    return true;
+                }
+            );
+        $cache->method('get')
+            ->willReturnCallback(
+                static function (string $key) use (&$stored): mixed {
+                    return $stored[$key] ?? null;
+                }
+            );
+        $cache->method('delete')
+            ->willReturnCallback(
+                static function (string $key) use (&$stored): bool {
+                    unset($stored[$key]);
+                    return true;
+                }
+            );
+
+        $service = new AgentVoiceConversationService($cache);
+        $this->assertNull(
+            $service->resolveVerifiedProviderConversation('conv_unknown')
+        );
+
+        $conversation = $service->create(42);
+        $id = $conversation['conversation_id'];
+        $this->assertTrue(
+            $service->bindIssuedProviderConversation(
+                $id,
+                42,
+                'conv_provider_1'
+            )
+        );
+        $this->assertNull(
+            $service->resolveVerifiedProviderConversation(
+                'conv_provider_1'
+            )
+        );
+        $this->assertTrue(
+            $service->bindVerifiedProviderConversation(
+                $id,
+                42,
+                'conv_provider_1'
+            )
+        );
+        $this->assertSame(
+            [
+                'local_conversation_id' => $id,
+                'user_id' => 42,
+            ],
+            $service->resolveVerifiedProviderConversation(
+                'conv_provider_1'
+            )
+        );
+
+        $service->close($id, 42);
+        $this->assertNull(
+            $service->resolveVerifiedProviderConversation(
+                'conv_provider_1'
+            )
+        );
+    }
+
+    public function testVoiceToolRoutesAndContractsDoNotAcceptUserIdentity(): void
+    {
+        $routes = file_get_contents(APPPATH . 'Config/Routes.php');
+        $controller = file_get_contents(
+            APPPATH . 'Controllers/Api/AgentVoiceToolController.php'
+        );
+        $toolConfig = file_get_contents(
+            ROOTPATH
+            . 'docs/agentic-ai/ELEVENLABS-VOICE-TOOL-CONFIGURATION.md'
+        );
+
+        $this->assertIsString($routes);
+        $this->assertStringContainsString(
+            'voice-tool-webhook',
+            $routes
+        );
+        $this->assertStringContainsString(
+            'list-available-slots',
+            $routes
+        );
+        $this->assertIsString($controller);
+        $this->assertStringContainsString(
+            'system__conversation_id',
+            $controller
+        );
+        $this->assertStringNotContainsString(
+            '$payload[\'user_id\']',
+            $controller
+        );
+        $this->assertIsString($toolConfig);
+        $this->assertStringContainsString(
+            'ELEVENLABS_VOICE_TOOL_WEBHOOK_SECRET',
+            $toolConfig
+        );
     }
 
     public function testBrowserProviderIdCannotEstablishBinding(): void

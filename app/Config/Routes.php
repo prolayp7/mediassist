@@ -136,6 +136,23 @@ $routes->group('api/v1', [
         );
     });
 
+    $routes->group('agent/voice/tools', [
+        'filter' => 'voice-tool-webhook',
+    ], static function ($routes) {
+        $routes->post(
+            'list-available-slots',
+            'AgentVoiceToolController::listAvailableSlots'
+        );
+        $routes->post(
+            'get-my-consultations',
+            'AgentVoiceToolController::getMyConsultations'
+        );
+        $routes->post(
+            'get-consultation-status',
+            'AgentVoiceToolController::getConsultationStatus'
+        );
+    });
+
     // --------------------------------------------------------
     // AUTHENTICATION ROUTES
     // --------------------------------------------------------

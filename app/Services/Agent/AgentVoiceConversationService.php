@@ -173,6 +173,50 @@ final class AgentVoiceConversationService
         return $value['provider_conversation_id'];
     }
 
+    public function resolveVerifiedProviderConversation(
+        string $providerConversationId
+    ): ?array {
+        if (
+            preg_match(
+                '/^[A-Za-z0-9_-]{1,128}$/D',
+                $providerConversationId
+            ) !== 1
+        ) {
+            return null;
+        }
+
+        $mapping = ($this->cache ?? cache())->get(
+            $this->providerKey($providerConversationId)
+        );
+        if (
+            ! is_array($mapping)
+            || ! is_string($mapping['conversation_id'] ?? null)
+            || (int) ($mapping['user_id'] ?? 0) <= 0
+        ) {
+            return null;
+        }
+
+        $localConversationId = $mapping['conversation_id'];
+        $value = $this->get($localConversationId);
+        if (
+            ! is_array($value)
+            || ($value['provider_conversation_id'] ?? null)
+                !== $providerConversationId
+            || ($value['binding_status'] ?? null) !== 'verified'
+            || ($value['status'] ?? null) === 'closed'
+            || (int) ($value['expires_at'] ?? 0) < time()
+            || (int) ($value['user_id'] ?? 0)
+                !== (int) $mapping['user_id']
+        ) {
+            return null;
+        }
+
+        return [
+            'local_conversation_id' => $localConversationId,
+            'user_id' => (int) $mapping['user_id'],
+        ];
+    }
+
     public function isClosed(
         string $conversationId,
         int $userId

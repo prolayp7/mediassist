@@ -12,6 +12,8 @@ class ElevenLabsProvider extends BaseConfig
     public string $apiBaseUrl = 'https://api.elevenlabs.io';
     public int $timeoutSeconds = 10;
     public bool $voiceProcessingApproved = false;
+    public bool $voiceToolsApproved = false;
+    public string $voiceToolWebhookSecret = '';
 
     public function __construct()
     {
@@ -32,6 +34,16 @@ class ElevenLabsProvider extends BaseConfig
             FILTER_NULL_ON_FAILURE
         );
         $this->voiceProcessingApproved = $approval === true;
+        $toolsApproval = filter_var(
+            env('ELEVENLABS_VOICE_TOOLS_APPROVED', false),
+            FILTER_VALIDATE_BOOLEAN,
+            FILTER_NULL_ON_FAILURE
+        );
+        $this->voiceToolsApproved = $toolsApproval === true;
+        $this->voiceToolWebhookSecret = trim((string) env(
+            'ELEVENLABS_VOICE_TOOL_WEBHOOK_SECRET',
+            ''
+        ));
     }
 
     public function validate(): void
