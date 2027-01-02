@@ -4,14 +4,34 @@
 
 MediAssist is a healthcare consultation platform designed to connect patients with healthcare professionals and provide intelligent assistance through AI-powered workflows.
 
-The application follows a two-service architecture:
+The system is split into three independently maintained services:
 
 - **MediAssist:** Core healthcare application built with CodeIgniter 4.
-- **MediAssist AI:** Dedicated AI service built with Python and FastAPI.
+- **MediAssist MCP:** Python MCP server that exposes selected MediAssist APIs
+  to MCP-compatible AI clients.
+- **MediAssist AI:** Dedicated Python/FastAPI RAG document-processing and
+  indexing service.
 
-The goal is to combine a traditional, secure healthcare management system with modern AI capabilities such as Retrieval-Augmented Generation (RAG), embeddings, vector search, AI agents, and Model Context Protocol (MCP).
+PHP/MySQL remains authoritative for healthcare business records and access
+control. The MCP server and AI service are separate integrations with the PHP
+API; the MCP server does not currently call the AI service directly.
 
 ---
+
+## Contents
+
+- [Project objectives](#1-project-objectives)
+- [Repository architecture and diagrams](#2-repository-architecture)
+- [Database design and migrations](#3-database-design)
+- [Seeders and models](#5-database-seeders)
+- [Automated tests](#7-automated-testing)
+- [Setup and run commands](#8-development-setup)
+- [Key and secret generation](#9-key-and-secret-generation)
+- [Security](#10-security-considerations)
+- [Resolved issues](#11-resolved-issues-recorded-in-git-history)
+- [Coding standards](#12-coding-standards-and-contribution-workflow)
+- [Current status](#13-current-project-status)
+- [Common integration errors](#14-common-integration-errors-and-troubleshooting)
 
 ## 1. Project Objectives
 
@@ -22,10 +42,9 @@ The platform aims to provide:
 - Doctor specializations and availability management.
 - Appointment scheduling and management.
 - Consultation and prescription management.
-- AI-powered patient assistance.
-- Healthcare knowledge retrieval using RAG.
-- AI agents capable of interacting with application services.
-- MCP-based integration between AI services and the core application.
+- AI-assisted workflows and healthcare knowledge management.
+- Knowledge-document indexing and, as future product work, retrieval experiences.
+- MCP tools for selected, authorized MediAssist business APIs.
 - Role-based access control and secure authorization.
 
 **Important:** AI-generated information is intended to assist patients and healthcare professionals. It must not independently diagnose patients, prescribe medication, or make clinical decisions.
@@ -34,112 +53,141 @@ The platform aims to provide:
 
 ## 2. Repository Architecture
 
-The application is divided into two independent repositories.
+The platform is divided into three repositories.
 
 | Repository | Technology | Responsibility |
 |---|---|---|
-| `mediassist` | CodeIgniter 4, PHP, MySQL | Core healthcare application |
-| `mediassist-ai` | Python, FastAPI | AI services, RAG, agents, MCP and vector search |
+| `mediassist` | CodeIgniter 4, PHP, MySQL | Core healthcare application, API, authorization, payments, knowledge metadata and operation lifecycle |
+| `mediassist-mcp` | Python, FastAPI, MCP SDK | MCP transport, tools, user-token verification, API client, rate limits and tool audit |
+| `mediassist-ai` | Python, FastAPI | Authorized document processing, embeddings and Qdrant indexing |
 
 ### 2.1 MediAssist – Core Application
 
-Repository: `mediassist`
-
 Technology stack:
 
-- PHP 8.3+
-- CodeIgniter 4
-- MySQL 8
-- Bootstrap 5
-- JavaScript
-- AJAX
-- PHPUnit
-- Composer
+- PHP 8.2+ (see `composer.json`), CodeIgniter 4 and Composer
+- MySQL with the MySQLi driver
+- Bootstrap, JavaScript and AJAX for the application UI
+- PHPUnit for automated tests
 
-Responsibilities:
+Responsibilities include user and role management, patient/doctor/appointment
+workflows, payment operations, authorization, MySQL persistence, and
+authenticated internal APIs for MCP and AI integrations.
 
-- Authentication and user management.
-- Role and permission management.
-- Patient management.
-- Doctor management.
-- Appointment management.
-- Consultation management.
-- Prescription management.
-- Application business logic.
-- Data validation and authorization.
-- Communication with the AI service.
+### 2.2 MediAssist AI – RAG AI Service
 
-### 2.2 MediAssist AI – AI Service
+Repository: [`prolayp7/mediassist-ai`](https://github.com/prolayp7/mediassist-ai)
 
-Repository: `mediassist-ai`
+The current service uses Python 3.11+, FastAPI, Pydantic Settings, HTTPX,
+Gemini embeddings, and Qdrant. It extracts, normalizes, and chunks authorized
+documents, embeds the chunks, and indexes vectors in an authorized generation
+collection. It calls PHP for generation authorization, private-file transfer,
+execution lifecycle callbacks, and result submission.
 
-Planned technology stack:
+The current AI service does not implement MCP and does not expose a
+patient-facing chat or RAG query endpoint.
 
-- Python
-- FastAPI
-- Pydantic
-- LangGraph
-- MCP SDK
-- Embedding models
-- Qdrant
-- LLM APIs
+### 2.3 MediAssist MCP – MCP Server
 
-Responsibilities:
+Repository: [`prolayp7/mediassist-mcp`](https://github.com/prolayp7/mediassist-mcp)
 
-- LLM integration.
-- Prompt management.
-- Structured AI responses.
-- Retrieval-Augmented Generation (RAG).
-- Document ingestion and processing.
-- Text chunking and embeddings.
-- Vector database integration.
-- AI agents and tool calling.
-- MCP server implementation.
-- AI response evaluation and monitoring.
+The MCP service exposes approved business tools over Streamable HTTP. It
+forwards requests to PHP APIs rather than connecting to MySQL. It verifies MCP
+user access tokens through a PHP introspection endpoint using a separate
+service secret, applies tool-level rate limits, and records tool/authentication
+audit events. Refer to that repository's README for its complete tool catalog.
 
-### 2.3 High-Level Architecture
+### 2.4 High-Level Architecture
 
-```text
-                    PATIENT / DOCTOR / ADMIN
-                              |
-                              v
-                    MediAssist Application
-                         CodeIgniter 4
-                              |
-              +---------------+----------------+
-              |                                |
-              v                                v
-       MySQL Database                   Internal API
-                                               |
-                                               v
-                                      MediAssist AI
-                                        FastAPI
-                                               |
-                   +---------------------------+------------------+
-                   |                           |                  |
-                   v                           v                  v
-                LLM API                    RAG Engine          MCP Server
-                   |                           |                  |
-                   v                           v                  v
-             AI Responses                 Qdrant Vector      CI4 Internal
-                                             Database             APIs
+```mermaid
+flowchart LR
+    U["Patient / doctor / admin"] --> Web["MediAssist web application"]
+    Web --> PHP["MediAssist API<br/>CodeIgniter"]
+    PHP --> DB[("MySQL")]
+
+    C["MCP client"] --> MCP["MediAssist MCP<br/>Streamable HTTP"]
+    MCP -->|user token + business API| PHP
+    MCP --> Audit[("MCP audit store")]
+
+    PHP -->|scoped Ed25519 delegated execution| AI["MediAssist AI<br/>FastAPI"]
+    AI -->|auth, private file, lifecycle, result| PHP
+    AI -->|embeddings, when enabled| Gemini["Gemini"]
+    AI -->|vector read/write| Qdrant[("Qdrant")]
 ```
 
-### 2.4 Architectural Responsibilities
+### 2.5 Architecture Decisions and Request Flows
 
-The CodeIgniter application remains the source of truth for all business data and operations.
+**Why keep three services?** PHP owns business rules and records. MCP is an
+adapter for MCP clients and should not receive database credentials. AI
+document processing has different dependencies and resource requirements, so
+it runs separately and talks to PHP through explicit internal contracts.
 
-The FastAPI service handles AI-related processing and communicates with the core application through authenticated internal APIs.
+**MCP request flow**
 
-The AI service must not directly modify core application database records.
+1. The MCP client connects to the MCP server over Streamable HTTP and presents
+   the user's access token.
+2. The MCP server calls `POST /api/v1/auth/mcp-introspect` with the token and
+   the `X-MCP-Service-Key` service credential.
+3. PHP checks the service credential and token status/claims, then returns
+   safe identity and scope data.
+4. MCP applies tool-level validation and authorization and calls the relevant
+   PHP business endpoint using the user's token.
+5. PHP independently enforces application permission and object ownership.
+   MCP minimizes returned data and records the tool invocation in its audit
+   store.
 
-Sensitive operations, such as appointment booking and cancellation, must be validated by the CodeIgniter application. Explicit user confirmation is required before executing such operations.
+**AI indexing flow**
+
+1. PHP authorizes the operation and issues short-lived Ed25519 tokens with
+   distinct scopes/audiences and operation/claim context.
+2. Python verifies the token and attempt binding, starts lifecycle callbacks,
+   and asks PHP to authorize the target generation.
+3. Python retrieves the private document from PHP and checks the expected
+   SHA-256 and length before processing.
+4. Python extracts, normalizes, chunks, embeds, writes to Qdrant, and verifies
+   expected point IDs.
+5. Python submits a result using its result-scoped delegated token. PHP
+   independently validates and persists accepted lifecycle/results.
+6. If a response is lost, the operation remains uncertain; a timeout alone
+   does not establish that work stopped or failed.
+
+```mermaid
+sequenceDiagram
+    participant Client as MCP client
+    participant MCP as MCP server
+    participant PHP as MediAssist PHP
+    participant AI as MediAssist AI
+    participant Q as Qdrant
+
+    Client->>MCP: Tool call + user access token
+    MCP->>PHP: Introspect token + X-MCP-Service-Key
+    PHP-->>MCP: Active identity/scopes or rejection
+    MCP->>PHP: User-authorized business API call
+    PHP-->>MCP: Authorized result
+    MCP-->>Client: Minimized tool result
+
+    PHP->>AI: Index operation + scoped Ed25519 credentials
+    AI->>PHP: Authorization, file download, lifecycle callbacks
+    PHP-->>AI: Authorized generation/file and callback acceptance
+    AI->>Q: Upsert and verify points
+    AI->>PHP: Submit result for independent validation
+    PHP-->>AI: Exact operation/attempt acceptance
+```
+
+The MCP and AI services are distinct integrations with PHP. MCP does not
+currently call AI as part of its tool flow. Python currently has a direct
+Qdrant write path; the code does not prove infrastructure-level exclusive
+writer enforcement, production network policy, or production backup/restore
+readiness.
 
 ---
 
 ## 3. Database Design
 
-The initial database implementation focuses on authentication and authorization.
+The database has evolved beyond its initial authentication/RBAC foundation.
+Migrations in `app/Database/Migrations/` define the current schema; the tables
+below are the core access-control tables, not a complete list of every
+application table.
 
 ### 3.1 Implemented Tables
 
@@ -255,14 +303,11 @@ Foreign keys are configured with cascading deletes.
 
 ## 4. Database Migrations
 
-The following migrations have been implemented:
-
-- Create users table.
-- Create roles table.
-- Create permissions table.
-- Create user_roles table.
-- Create role_permissions table.
-- Add additional indexes to users table.
+The migrations cover identity and RBAC, refresh/revocation and password-reset
+tokens, doctor/patient profiles and availability, appointments/payments, audit
+records, and knowledge/RAG operations and permissions. The authoritative
+migration inventory is the timestamped PHP files in
+`app/Database/Migrations/`.
 
 Run all pending migrations:
 
@@ -446,89 +491,57 @@ The database unique constraints provide an additional layer of protection agains
 
 ## 7. Automated Testing
 
-PHPUnit is used for automated application testing.
-
-The testing foundation has been configured using CodeIgniter's testing utilities.
+PHPUnit is used for the application test suite. Configuration is in
+`phpunit.dist.xml`; tests are under `tests/`.
 
 ### 7.1 Testing Structure
 
 ```text
 tests/
-├── app/
-│   ├── Models/
-│   │   ├── UserModelTest.php
-│   │   ├── RoleModelTest.php
-│   │   ├── PermissionModelTest.php
-│   │   ├── UserRoleModelTest.php
-│   │   └── RolePermissionModelTest.php
-│   │
-│   ├── Services/
-│   │   ├── AuthenticationServiceTest.php
-│   │   └── AuthorizationServiceTest.php
-│   │
-│   └── Controllers/
-│       └── AuthControllerTest.php
-│
-└── _support/
-    └── Database/
-        └── Seeds/
-            └── TestSeeder.php
+├── app/Database/       Migration and schema tests
+├── app/Filters/        HTTP permission/security filter tests
+├── app/Models/         Identity, role, token and permission model tests
+├── app/Services/       Auth, RBAC, payments, MCP audit, RAG and indexing tests
+├── unit/               Small unit and health tests
+├── database/           Database integration examples
+└── manual/             Explicitly manual availability checks
 ```
 
-The model test classes are being implemented incrementally. The services and controller tests shown above represent the planned test structure.
+### 7.2 Test database and commands
 
-### 7.2 Testing Tools
+Automated tests must use a separate database configured under the
+`database.tests.*` keys in `.env`. The example template uses the separate
+`mediassist_test` name. Never run database tests against production.
 
-- PHPUnit
-- `CodeIgniter\Test\CIUnitTestCase`
-- `CodeIgniter\Test\DatabaseTestTrait`
-
-Database-related tests use migration and refresh support to maintain test isolation.
-
-### 7.3 Test Database
-
-Automated tests must use a separate database.
-
-Example `.env` configuration:
-
-```dotenv
-database.tests.hostname = localhost
-database.tests.database = mediassist_test
-database.tests.username = your_mysql_username
-database.tests.password = your_mysql_password
-database.tests.DBDriver = MySQLi
-database.tests.DBPrefix =
-database.tests.port = 3306
-```
-
-Never run automated database tests against production data.
-
-### 7.4 Running Tests
-
-Run all tests:
+From the repository root after `composer install`:
 
 ```bash
-vendor/bin/phpunit
+# Full suite (composer script invokes PHPUnit)
+composer test
+
+# Equivalent direct invocation
+vendor/bin/phpunit -c phpunit.dist.xml
+
+# One test file
+vendor/bin/phpunit -c phpunit.dist.xml tests/app/Services/JwtServiceTest.php
+
+# Check CodeIgniter route registration
+php spark routes
 ```
 
-Run a specific test class:
+Some tests are opt-in/integration tests. For example, the MySQL slot-lock
+concurrency test requires a dedicated test database whose name contains
+`test` or `testing`:
 
 ```bash
-vendor/bin/phpunit tests/app/Models/UserModelTest.php
+MEDIASSIST_RUN_MYSQL_CONCURRENCY_TEST=1 \
+  vendor/bin/phpunit -c phpunit.dist.xml \
+  tests/app/Services/ConsultationSlotClaimConcurrencyTest.php
 ```
 
-### 7.5 Current Testing Progress
-
-| Test Class | Status |
-|---|---|
-| `UserModelTest` | Passed |
-| `RoleModelTest` | Implemented |
-| `PermissionModelTest` | Implemented |
-| `UserRoleModelTest` | Implemented |
-| `RolePermissionModelTest` | Implemented |
-| `AuthenticationServiceTest` | Pending |
-| `AuthorizationServiceTest` | Pending |
-| `AuthControllerTest` | Pending |
+That concurrency test uses a uniquely named temporary test table. Read a test
+before enabling it; never set the opt-in flag when the connection could point
+to production.
 
 ---
 
@@ -536,209 +549,383 @@ vendor/bin/phpunit tests/app/Models/UserModelTest.php
 
 ### Requirements
 
-- PHP 8.3 or later
-- Composer
-- MySQL 8
-- Node.js (if frontend asset tooling is used)
-- Git
+- PHP 8.2 or later (see `composer.json`), Composer, and Git.
+- MySQL with the MySQLi extension; MySQL 8 is the recommended local version.
+- PHP extensions required by Composer, including `intl` and `mbstring`.
+- Enable `curl` for the PHP MCP audit-report client.
+- Node.js only when working on frontend asset tooling.
 
-### Installation
+### 8.1 Install and configure MediAssist PHP
 
-Clone the repository:
+1. Clone the repository and install dependencies:
+
+   ```bash
+   git clone https://github.com/prolayp7/mediassist.git
+   cd mediassist
+   composer install
+   ```
+
+2. Create a local environment file from the safe template:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Edit `.env`; it is ignored by Git. Never copy real credentials back into
+   `.env.example`.
+
+3. Create separate development and test databases using a MySQL administrative
+   session:
+
+   ```sql
+   CREATE DATABASE mediassist_dev
+     CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+   CREATE DATABASE mediassist_test
+     CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+   ```
+
+   Create separate least-privilege users and configure them under
+   `database.default.*` and `database.tests.*`. Do not use production accounts
+   or data for development/tests.
+
+4. Set `CI_ENVIRONMENT=development`, the local `app.baseURL`, database access,
+   administrator seed values, and any secrets for integrations you will use.
+   Key generation is described in
+   [Key and Secret Generation](#9-key-and-secret-generation).
+
+5. Apply migrations and seed the local administrator and baseline data:
+
+   ```bash
+   php spark migrate
+   php spark db:seed DatabaseSeeder
+   ```
+
+6. Start the PHP app:
+
+   ```bash
+   php spark serve --host 127.0.0.1 --port 8080
+   ```
+
+   In another terminal, inspect the routes registered by this checkout:
+
+   ```bash
+   cd mediassist
+   php spark routes
+   ```
+
+   The default local base URL is `http://localhost:8080`. A page loading does
+   not prove that the database, payment, MCP, or RAG integration is ready.
+
+### 8.2 Configure the MCP server
+
+The MCP server is a separate repository and virtual environment:
 
 ```bash
-git clone <your-mediassist-repository-url>
-cd mediassist
+git clone https://github.com/prolayp7/mediassist-mcp.git
+cd mediassist-mcp
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.lock.txt
+cp .env.example .env
 ```
 
-Install PHP dependencies:
+Configure its private `.env` with:
+
+- `MEDIASSIST_API_BASE_URL=http://localhost:8080/api/v1` for local PHP.
+- `MCP_INTROSPECTION_SECRET` matching the PHP value.
+- `MCP_AUDIT_REPORT_SECRET` matching the PHP value.
+- `APP_HOST=127.0.0.1` and `APP_PORT=8001` for local development.
+- `AUDIT_DATABASE_URL=sqlite:///./logs/mcp_audit.db`; the current audit
+  implementation supports SQLite, not the PostgreSQL URL shown in the MCP
+  repository's template.
+
+Run the MCP server:
 
 ```bash
-composer install
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
 ```
 
-Create the environment configuration:
+Check `http://127.0.0.1:8001/health`. MCP clients connect to the configured
+Streamable HTTP endpoint, normally `/mcp`. Do not expose a local server
+publicly without production HTTPS, authentication, and network configuration.
+For available tools and MCP-specific troubleshooting, see the
+[`mediassist-mcp` README](https://github.com/prolayp7/mediassist-mcp).
+
+### 8.3 Configure the AI service
+
+The AI service has its own environment and requirements. Follow the
+[`mediassist-ai` setup instructions](https://github.com/prolayp7/mediassist-ai#requirements-and-setup)
+for complete configuration:
 
 ```bash
-cp env .env
+git clone https://github.com/prolayp7/mediassist-ai.git
+cd mediassist-ai
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+cp .env.example .env
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8002
 ```
 
-Configure the application environment and database connection in `.env`.
+Do not enable Gemini transmission or connect to a production Qdrant instance
+as a shortcut for local testing.
 
-Example:
+### 8.4 Useful PHP commands
 
-```dotenv
-CI_ENVIRONMENT = development
-
-app.baseURL = 'http://localhost:8080/'
-
-database.default.hostname = localhost
-database.default.database = mediassist
-database.default.username = your_mysql_username
-database.default.password = your_mysql_password
-database.default.DBDriver = MySQLi
-database.default.DBPrefix =
-database.default.port = 3306
-```
-
-Create the database in MySQL before running migrations.
-
-Run migrations:
+Run from the PHP repository root:
 
 ```bash
-php spark migrate
+php spark routes
+php spark migrate:status
+composer test
+vendor/bin/phpunit -c phpunit.dist.xml tests/app/Services/JwtServiceTest.php
 ```
 
-Run seeders:
+Some tests are opt-in/integration tests. For example, the MySQL slot-lock
+concurrency test requires a dedicated test database whose name contains
+`test` or `testing`:
 
 ```bash
-php spark db:seed DatabaseSeeder
+MEDIASSIST_RUN_MYSQL_CONCURRENCY_TEST=1 \
+  vendor/bin/phpunit -c phpunit.dist.xml \
+  tests/app/Services/ConsultationSlotClaimConcurrencyTest.php
 ```
 
-Start the development server:
-
-```bash
-php spark serve
-```
-
-The application will be available at:
-
-```text
-http://localhost:8080
-```
+That test uses a uniquely named temporary test table. Read a test before
+enabling it; never set the opt-in flag when the connection could point to
+production.
 
 ---
 
-## 9. Security Considerations
+## 9. Key and Secret Generation
 
-Security is a core requirement because MediAssist handles healthcare-related information.
+Generate secret values locally or in an approved secret manager. The command
+`openssl rand -hex 32` creates 32 random bytes represented by 64 hex
+characters. Run it separately for each secret. Never reuse values between
+purposes or paste generated output into source control, README examples,
+screenshots, tickets, or chat. Store values in each service's private `.env`
+or deployment secret store.
 
-The application follows these principles:
+### 9.1 MCP introspection shared secret
 
-- Passwords must be securely hashed.
-- Authentication and authorization must be separated.
-- Role-based permissions must be enforced on protected endpoints.
-- Sensitive patient information must not be exposed through public API responses.
-- AI services must communicate with the core application through authenticated APIs.
-- AI-generated content must never be treated as authorization.
-- Sensitive operations must require explicit confirmation.
-- Application actions should be auditable.
-- Database access must use validated application operations.
-- API inputs and outputs must be validated.
+PHP's `POST /api/v1/auth/mcp-introspect` endpoint authenticates the MCP
+service through `X-MCP-Service-Key`. The PHP side rejects an unset secret or
+one shorter than 32 characters and uses a timing-safe comparison. The MCP
+server sends this secret when asking PHP to validate a user's access token.
 
-RBAC permissions alone are not sufficient for patient-data access. Object-level authorization must also ensure that users can only access records they are permitted to see.
+1. Generate a fresh value:
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+2. Set it as `MCP_INTROSPECTION_SECRET` in the private PHP `.env` and the
+   private MCP `.env`. The values must match exactly.
+3. Restart both services and test with a valid user access token. This
+   service secret is not the user's token.
+
+### 9.2 MCP audit-report shared secret
+
+PHP reads MCP audit events through the MCP server's internal
+`/internal/audit/...` endpoints using `X-MCP-Audit-Key`.
+
+1. Generate a different value with another `openssl rand -hex 32` invocation.
+2. Set the same value as `MCP_AUDIT_REPORT_SECRET` in the PHP and MCP private
+   `.env` files.
+3. Set PHP's `MCP_AUDIT_REPORT_URL` to the MCP server base URL, for example
+   `http://127.0.0.1:8001` for local work. PHP appends the internal route;
+   do not include `/internal/audit/tool-logs` in this base URL.
+
+### 9.3 PHP JWT and CSRF secrets
+
+Generate `JWT_SECRET` and `MEDIASSIST_CSRF_SECRET` independently, each with a
+new `openssl rand -hex 32` invocation. `JWT_SECRET` must be at least 32
+characters according to `JwtService`. These are PHP application secrets, not
+MCP service keys or RAG signing keys. Rotating authentication secrets can
+invalidate existing tokens/sessions, so follow the application's rotation
+procedure.
+
+### 9.4 RAG delegated Ed25519 keypair
+
+RAG uses asymmetric signing: PHP signs short-lived tokens using the private
+key, and Python/PHP internal filters verify them using the matching public key
+and key ID (`kid`). This is separate from the MCP shared secrets.
+
+Generate a development pair in a protected directory outside the repositories:
+
+```bash
+mkdir -p ~/.config/mediassist
+chmod 700 ~/.config/mediassist
+umask 077
+openssl genpkey -algorithm Ed25519 \
+  -out ~/.config/mediassist/rag-signing-private.pem
+openssl pkey \
+  -in ~/.config/mediassist/rag-signing-private.pem \
+  -pubout \
+  -out ~/.config/mediassist/rag-signing-public.pem
+chmod 600 ~/.config/mediassist/rag-signing-private.pem
+```
+
+Configure:
+
+| Setting | Location | Value |
+|---|---|---|
+| `RAG_DELEGATED_PRIVATE_KEY` | PHP only | Private PEM; never send to Python or commit it. |
+| `RAG_DELEGATED_KEY_ID` | PHP | Non-secret key identifier (for example `rag-dev-2027-01`). |
+| `RAG_DELEGATED_PUBLIC_KEYS_JSON` | PHP | JSON list mapping the same `kid` to the matching public PEM. |
+| `RAG_INTERNAL_AUTH_PUBLIC_KEY` | AI | Matching public PEM. AI readiness requires a configured public key. |
+| `RAG_INTERNAL_AUTH_PUBLIC_KEYS_JSON` | AI | JSON list mapping the same `kid` to the matching public PEM. |
+| `RAG_DELEGATED_ISSUER` / `RAG_INTERNAL_AUTH_ISSUER` | PHP / AI | Must match; example issuer is `mediassist-codeigniter`. |
+| `RAG_DELEGATED_SUBJECT` | PHP | Identifies the PHP service issuing delegated tokens. |
+| `RAG_DELEGATED_TOKEN_TTL` / `RAG_DELEGATED_CLOCK_SKEW` | PHP | Short token lifetime and accepted clock skew. |
+| `RAG_INTERNAL_AUTH_AUDIENCE` / `RAG_INTERNAL_AUTH_CLOCK_SKEW_SECONDS` | AI | Required AI internal-auth configuration and timestamp tolerance. Scoped tokens still use the per-operation audiences from the shared contract. |
+
+Both `*_PUBLIC_KEYS_JSON` settings use a JSON array shaped like
+`[{"kid":"rag-dev-2027-01","public_key":"<public PEM>"}]`. Encode PEM line
+breaks as JSON newline escapes when storing it as one environment value. Keep
+the public key's `kid` exactly equal to `RAG_DELEGATED_KEY_ID`. The AI service
+also has operation-specific audience values; preserve those established by
+the shared contract rather than broadening token scopes. Keep the token TTL
+short.
+
+For rotation, distribute and configure the new public key before switching
+PHP's signing key ID. Keep the old public key available until its short-lived
+tokens expire, then remove it through a coordinated change.
+
+### 9.5 Stripe keys and initial administrator
+
+- Obtain `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, and
+  `STRIPE_WEBHOOK_SECRET` from Stripe in **test mode** for local testing.
+  Configure the CLI-provided webhook signing secret when forwarding local
+  webhook events. Never use live-mode keys in development.
+- Set `MEDIASSIST_SUPER_ADMIN_EMAIL` and a unique
+  `MEDIASSIST_SUPER_ADMIN_PASSWORD` in PHP `.env` before running
+  `DatabaseSeeder`. The seeder hashes the password; do not publish its
+  plaintext.
+- Treat all values in `.env.example` as placeholders even when a value looks
+  usable. Production values belong in a protected secret manager.
+
+## 10. Security Considerations
+
+Security matters because MediAssist handles healthcare and identity data.
+Controls are applied at several boundaries:
+
+| Control | What is done | Why |
+|---|---|---|
+| Authentication | Password hashing, signed access tokens, refresh/revocation state, token-version checks and MCP introspection | Establish identity and make stale or revoked access rejectable. |
+| Authorization | RBAC checks plus object ownership and delegated-operation context checks | A role alone does not prove access to a particular patient, document, generation, or operation. |
+| PHP data boundary | MCP and AI use HTTP APIs; neither gets PHP MySQL credentials | Centralizes business rules and prevents bypassing validation and ownership checks. |
+| Service credentials | MCP shared secrets authenticate introspection and audit reporting; Ed25519 tokens are scoped and context-bound for RAG | Separate service identity from end-user access and limit token reuse across operations. |
+| Payments | Stripe webhooks are signature-verified; slot/hold and payment state transitions are coordinated | A browser redirect or client claim is not authoritative proof of payment. |
+| Sensitive data | Validate inputs, minimize returned fields, use safe errors and audit relevant operations | Reduce disclosure and make access/actions reviewable. |
+| Rate/resource controls | Login/reset and MCP tool limits, request timeouts, file limits, and bounded indexing | Reduce brute force, denial-of-service, and oversized-input risks. |
+| Transport and secrets | HTTPS for remote services, verified TLS, ignored `.env`, least privilege and distinct secrets | Protect credentials/data in transit and limit impact if one credential is exposed. |
+
+RBAC by itself is insufficient: each API operation must also check ownership
+and data scope. AI-generated content is never authorization and must not
+independently diagnose, prescribe, or make clinical decisions. Keep development
+and test environments separate from production data.
 
 ---
 
-## 10. Planned Development Roadmap
+## 11. Resolved Issues Recorded in Git History
 
-The following modules are planned for subsequent development.
+The following are representative fixes identifiable in this repository's
+history. This is not a complete incident database; commit subjects do not
+always include the full production symptom or root-cause analysis.
 
-### Phase 1 – Authentication and Authorization
+| Issue | Resolution recorded in code/history |
+|---|---|
+| MCP access-token version was not being enforced strictly (`dffabb7`) | Tightened access-token validation so stale token versions are rejected against the current user token version. |
+| MCP authentication filter integration (`259869b`, `5b0ca35`) | Added the MCP token support path and the corresponding authorization filter integration; PHP remains the token/business authorization authority. |
+| MCP-to-PHP audit reporting (`6aedaf5`) | Added the PHP reporting client and MCP internal audit endpoints, protected by a separate shared service key. |
+| RAG permission drift/remediation (`e77316f`, `2dfc332`, `56a3a01`) | Updated RAG permission/schema handling and added invalidation/coverage tests around authorization changes. |
+| A Python/PHP delegated context and claim mismatch (`6070b07`) | Aligned the credential bundle and claim-context contract on both sides and added exact claim validation. |
+| Appointment duplicate/concurrent claims (`407d06f`, `444ed14`) | Added idempotency and transactional slot-claim protection so concurrent booking requests do not reserve the same slot as independent successful bookings. |
+| Expired dispatch could be reclaimed while Python might still be executing (`90e7879`, `d168ee6`) | Added durable attempt identity and lifecycle recording, redispatch protection, and acceptance tied to the exact execution attempt. |
+| Long-running indexing could consume callback time (`9b93064`) | Added a whole-operation deadline that reserves result-callback time and a safety margin. |
+| Doctor availability API undefined-variable error (`aee5548`) | Corrected the availability API implementation; the change is recorded as a bug-fix commit. |
+| Incorrect refresh-token service reference (`4d33735`) | Corrected the service reference used by the refresh-token flow. |
+| Reserved characters in login cache keys (`4cdd033`) | Changed the key construction to avoid cache-backend-reserved characters. |
 
-- [x] Create users table.
-- [x] Create roles table.
-- [x] Create permissions table.
-- [x] Create user-role relationship.
-- [x] Create role-permission relationship.
-- [x] Implement initial seeders.
-- [x] Implement initial database models.
-- [x] Establish PHPUnit testing foundation.
-- [ ] Implement authentication service.
-- [ ] Implement login and logout.
-- [ ] Implement JWT-based authentication.
-- [ ] Implement authorization service.
-- [ ] Implement permission middleware/filters.
-- [ ] Add authentication and authorization tests.
-
-### Phase 2 – Core Healthcare Modules
-
-- [ ] Patient management.
-- [ ] Doctor management.
-- [ ] Doctor specialization management.
-- [ ] Doctor availability management.
-- [ ] Appointment scheduling.
-- [ ] Consultation management.
-- [ ] Prescription management.
-- [ ] Notifications.
-
-### Phase 3 – AI Service Foundation
-
-Repository: `mediassist-ai`
-
-- [ ] Initialize FastAPI application.
-- [ ] Configure Pydantic schemas.
-- [ ] Integrate LLM provider.
-- [ ] Implement embedding generation.
-- [ ] Integrate Qdrant.
-- [ ] Implement document ingestion.
-- [ ] Implement text chunking.
-- [ ] Implement vector search.
-- [ ] Implement RAG pipeline.
-- [ ] Implement source attribution.
-
-### Phase 4 – Agentic AI and MCP
-
-- [ ] Implement AI agent workflows.
-- [ ] Integrate LangGraph.
-- [ ] Implement MCP server.
-- [ ] Expose approved application tools through MCP.
-- [ ] Integrate AI service with CodeIgniter internal APIs.
-- [ ] Implement appointment assistance workflow.
-- [ ] Implement healthcare knowledge assistant.
-- [ ] Implement doctor consultation preparation summaries.
-- [ ] Add human approval for sensitive actions.
-- [ ] Implement AI evaluation and monitoring.
-
-### Phase 5 – Deployment and Production Readiness
-
-- [ ] Dockerize both applications.
-- [ ] Configure production environments.
-- [ ] Implement CI/CD pipelines.
-- [ ] Configure application logging.
-- [ ] Implement audit logging.
-- [ ] Configure monitoring.
-- [ ] Perform security testing.
-- [ ] Optimize database queries.
-- [ ] Perform API and AI performance testing.
+For the complete change trail use `git log --oneline`. For new incidents, add
+the observed error, affected version, evidence, cause, mitigation, and a
+regression test to the project's incident/change record instead of inferring
+details solely from commit titles.
 
 ---
 
-## 11. Development Principles
+## 12. Coding Standards and Contribution Workflow
 
-The project follows these architectural principles:
+- Follow CodeIgniter 4 conventions and the CodeIgniter coding standard
+  dependency already declared in `composer.json`. Use PHP namespaces,
+  `PascalCase` classes, `camelCase` methods, and typed arguments/returns where
+  practical.
+- Keep controllers thin. Put business rules and transaction boundaries in
+  services; use models for persistence and explicit filters for authentication
+  and permission enforcement.
+- Validate request data at the boundary. Never rely on client-provided role,
+  ownership, payment, or AI claims without server-side verification.
+- Use migrations for schema changes. Keep migration `up()`/`down()` behavior
+  explicit and add focused migration/schema tests.
+- Make retryable workflows idempotent and transactionally safe. For booking,
+  payments, and RAG indexing, preserve stable operation identity and validate
+  lifecycle transitions.
+- Never log passwords, tokens, private keys, payment secrets, or unnecessary
+  patient data. Return safe error messages while keeping actionable,
+  redacted diagnostics in application logs.
+- Keep service-specific environment values in `.env`; update `.env.example`
+  only with safe placeholders and comments.
+- Add a regression test for behavior changes and run `composer test`. For
+  concurrency tests, use only a dedicated test database and follow the
+  opt-in instructions above.
+- Keep cross-repository API/token contracts synchronized with `mediassist-mcp`
+  and `mediassist-ai`. Do not silently widen token scopes or change an API
+  contract on one side only.
 
-1. **Separation of concerns:** Core business logic and AI processing remain independent.
-2. **Single source of truth:** MySQL managed by CodeIgniter remains the source of truth for application data.
-3. **API-first integration:** The AI service communicates with the main application through authenticated APIs.
-4. **Secure by design:** Authentication, authorization, data privacy, and auditability are considered from the beginning.
-5. **Human-in-the-loop:** Sensitive actions require user confirmation.
-6. **Explainable AI:** AI-generated answers should provide supporting knowledge sources wherever applicable.
-7. **Testability:** Models, services, controllers, and AI workflows should be covered by automated tests.
-8. **Scalability:** The two services can evolve independently as application requirements grow.
+## 13. Current Project Status
 
----
+The codebase contains active PHP healthcare workflows, authentication and
+RBAC, payment handling, an MCP integration, and PHP/Python RAG indexing
+contracts. It is not accurate to describe authentication, MCP, or the AI
+service as merely planned.
 
-## 12. Project Status
+Current boundaries and caveats:
 
-**Current development stage: Initial Database, RBAC Foundation, Models and Testing**
+- PHP/MySQL owns business and operation state.
+- The MCP server is a separate application and accesses PHP through APIs.
+- The AI service performs authorized document indexing; it is not the MCP
+  server and does not currently provide a patient-facing retrieval/chat API.
+- Python currently writes to Qdrant directly after PHP authorization. Code
+  alone does not establish a production exclusive-writer firewall policy.
+- Local source and tests do not prove a specific production deployment,
+  effective network rules, backup/restore guarantees, or production readiness.
+- The payment expiry, retry, and reconciliation Spark commands are available;
+  scheduling them is an operator/deployment responsibility.
 
-Completed:
+Use the repository test suite and the service-specific READMEs when changing
+these contracts. Verify runtime configuration and deployment evidence
+independently before making production-readiness claims.
 
-- Two-repository architecture defined.
-- CodeIgniter 4 core application selected.
-- FastAPI AI service architecture defined.
-- Initial database schema implemented.
-- Database migrations implemented.
-- Initial roles and permissions defined.
-- Database seeders implemented.
-- Initial super administrator provisioning implemented.
-- Five initial database models implemented.
-- PHPUnit testing foundation established.
-- User model automated tests successfully executed.
-- Additional model test classes implemented.
+## 14. Common Integration Errors and Troubleshooting
 
-**Next development milestone:** Implement the authentication and authorization services, followed by login/logout endpoints and protected application routes.
+| Symptom | Likely cause | Resolution |
+|---|---|---|
+| PHP cannot connect to MySQL or migrations fail | Wrong database host/name/user/password, MySQLi unavailable, or insufficient grants | Check the `database.default.*` values and MySQL service; verify the user can connect to the development database. Check `database.tests.*` separately before tests. |
+| MCP introspection returns `503` | PHP `MCP_INTROSPECTION_SECRET` is absent or shorter than the minimum | Generate a 32-byte random secret, set it in PHP, and restart PHP. Do not weaken the minimum. |
+| MCP introspection returns `401` | Missing/mismatched `X-MCP-Service-Key`, or the submitted user token is invalid/revoked/expired | Compare the PHP and MCP secret configuration without printing it; then check user-token expiry, revocation, status, and token version. |
+| MCP cannot reach PHP introspection | Wrong `MEDIASSIST_API_BASE_URL`, route, TLS, or PHP availability | Use the PHP API base with `/api/v1` (not a full introspection path), confirm `POST /api/v1/auth/mcp-introspect` is registered, and check network/TLS from the MCP host. |
+| PHP MCP audit request returns `503` or `401` | Audit secret is absent/too short or does not match the MCP server | Set one independent `MCP_AUDIT_REPORT_SECRET` in both services, at least 32 characters, and confirm PHP's base URL points to the MCP service. |
+| RAG callback returns `401` | Invalid Ed25519 signature, unknown `kid`, issuer/subject mismatch, expired token, or invalid scope/audience | Confirm PHP private key corresponds to configured public keys, the `kid` is identical, issuer/subject match, clocks are synchronized, and the token has the expected narrow scope/audience. |
+| RAG callback returns `403` | Token is valid but operation, document, generation, claim, or context does not match the request | Do not broaden scopes. Compare the versioned PHP/Python request contract and fix the source context; retain the exact operation and attempt identifiers. |
+| AI `/ready` returns `503` with `internal_auth` | AI internal-auth issuer, audience, or public key is missing/invalid | Configure the non-secret issuer/audience values and matching public key in the AI environment, then restart and recheck readiness. |
+| Stripe rejects a local webhook signature | The configured signing secret is stale or belongs to a different Stripe CLI listener/endpoint | Restart the local Stripe forwarding command and set its current test-mode webhook signing secret in local `.env`. Never substitute a live secret. |
+| Index operation reports an uncertain outcome | A network timeout or response loss obscured whether PHP/Qdrant completed the work | Preserve the operation identity and use the PHP operation status/recovery process. A timeout is not proof of failure or stop; do not blindly retry or redispatch. |
+
+Never attach `.env`, private keys, bearer tokens, payment credentials, or
+patient data to bug reports. Include a redacted error code, operation or
+correlation ID where safe, the service/revision, and the relevant sanitized
+logs instead.
 
 ---
 
