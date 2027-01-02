@@ -5,6 +5,7 @@ namespace Tests\App\Services\Agent;
 use App\Services\Agent\AgentProviderException;
 use App\Services\Agent\AgentProviderFactory;
 use App\Services\Agent\AgentProviderResponseValidator;
+use App\Services\Agent\AgentContinuationState;
 use App\Services\Agent\AgentSecurityLogger;
 use App\Services\Agent\GeminiProvider;
 use CodeIgniter\HTTP\CURLRequest;
@@ -230,6 +231,10 @@ final class GeminiProviderTest extends CIUnitTestCase
                 'completion_tokens' => 2,
             ],
             'finish_reason' => 'tool_calls',
+            'continuation' => new AgentContinuationState([
+                'contents' => [],
+                'pending_calls' => [],
+            ]),
         ];
 
         $this->assertSame($validResponse, $validator->validate($validResponse));
@@ -432,30 +437,224 @@ final class GeminiProviderTest extends CIUnitTestCase
         );
     }
 
-    public function testGeminiFunctionCallOutputIsRejectedWithoutExecution(): void
+    public function testFunctionCallingRequestUsesNativeDeclarationsWithoutJsonMode(): void
     {
-        $providerResponse = json_encode([
-            'candidates' => [[
-                'finishReason' => 'STOP',
-                'content' => [
-                    'parts' => [[
-                        'functionCall' => [
-                            'name' => 'list_available_slots',
-                            'args' => [],
-                        ],
-                    ]],
-                ],
-            ]],
-        ], JSON_THROW_ON_ERROR);
         $httpClient = $this->client([
-            $this->rawProviderResponse($providerResponse),
+            $this->rawProviderResponse(json_encode([
+                'candidates' => [[
+                    'finishReason' => 'STOP',
+                    'content' => ['parts' => [['text' => 'Plain response.']]],
+                ]],
+            ], JSON_THROW_ON_ERROR)),
+        ], requestValidator: function (array $options): bool {
+            $body = json_decode($options['body'], true, 32, JSON_THROW_ON_ERROR);
+            $this->assertSame(
+                'list_available_slots',
+                $body['tools'][0]['functionDeclarations'][0]['name']
+            );
+            $this->assertSame(
+                'AUTO',
+                $body['toolConfig']['functionCallingConfig']['mode']
+            );
+            $this->assertArrayNotHasKey(
+                'responseMimeType',
+                $body['generationConfig']
+            );
+            $this->assertArrayNotHasKey(
+                'responseJsonSchema',
+                $body['generationConfig']
+            );
+
+            return true;
+        });
+
+        $response = $this->provider($httpClient)->complete([
+            ...$this->request(),
+            'tool_declarations' => [$this->toolDeclaration()],
+            'max_retries' => 0,
         ]);
 
-        $exception = $this->providerException(
-            fn () => $this->provider($httpClient)
-                ->complete($this->request())
+        $this->assertStringStartsWith('Plain response.', $response['message']);
+        $this->assertSame([], $response['tool_calls']);
+    }
+
+    public function testNormalizesSingleNativeFunctionCall(): void
+    {
+        $httpClient = $this->client([
+            $this->functionCallResponse([
+                [
+                    'functionCall' => [
+                        'id' => 'call-1',
+                        'name' => 'list_available_slots',
+                        'args' => ['doctor_profile_id' => 9, 'date' => '2030-01-02'],
+                    ],
+                ],
+            ]),
+        ]);
+
+        $response = $this->provider($httpClient)->complete([
+            ...$this->request(),
+            'tool_declarations' => [$this->toolDeclaration()],
+        ]);
+
+        $this->assertNull($response['message']);
+        $this->assertSame('tool_calls', $response['finish_reason']);
+        $this->assertSame(
+            [
+                [
+                    'id' => 'call-1',
+                    'name' => 'list_available_slots',
+                    'arguments' => [
+                        'doctor_profile_id' => 9,
+                        'date' => '2030-01-02',
+                    ],
+                ],
+            ],
+            $response['tool_calls']
+        );
+        $this->assertInstanceOf(
+            AgentContinuationState::class,
+            $response['continuation']
+        );
+    }
+
+    public function testNormalizesMultipleCallsAndPreservesContinuationContent(): void
+    {
+        $modelContent = [
+            'role' => 'model',
+            'parts' => [
+                [
+                    'functionCall' => [
+                        'id' => 'call-1',
+                        'name' => 'get_my_consultations',
+                        'args' => new \stdClass(),
+                    ],
+                    'thought' => true,
+                    'thoughtSignature' => 'opaque-signature-one',
+                ],
+                [
+                    'functionCall' => [
+                        'id' => 'call-2',
+                        'name' => 'get_consultation_status',
+                        'args' => ['consultation_id' => 41],
+                    ],
+                    'thoughtSignature' => 'opaque-signature-two',
+                ],
+            ],
+        ];
+        $requestNumber = 0;
+        $httpClient = $this->client(
+            [
+                $this->functionCallResponse($modelContent['parts'], true),
+                $this->rawProviderResponse(json_encode([
+                    'candidates' => [[
+                        'finishReason' => 'STOP',
+                        'content' => ['parts' => [['text' => 'Done safely.']]],
+                    ]],
+                ], JSON_THROW_ON_ERROR)),
+            ],
+            requestValidator: function (array $options) use (
+                &$requestNumber,
+                $modelContent
+            ): bool {
+                $body = json_decode($options['body'], true, 32, JSON_THROW_ON_ERROR);
+                if ($requestNumber === 1) {
+                    $this->assertSame(
+                        $modelContent['parts'][0]['thoughtSignature'],
+                        $body['contents'][1]['parts'][0]['thoughtSignature']
+                    );
+                    $this->assertSame(
+                        ['name' => 'get_my_consultations', 'response' => ['ok' => true], 'id' => 'call-1'],
+                        $body['contents'][2]['parts'][0]['functionResponse']
+                    );
+                    $this->assertSame(
+                        ['name' => 'get_consultation_status', 'response' => ['ok' => true], 'id' => 'call-2'],
+                        $body['contents'][2]['parts'][1]['functionResponse']
+                    );
+                }
+                $requestNumber++;
+
+                return true;
+            }
         );
 
+        $provider = $this->provider($httpClient);
+        $declarations = [
+            $this->toolDeclaration('get_my_consultations'),
+            $this->toolDeclaration('get_consultation_status'),
+        ];
+        $firstResponse = $provider->complete([
+            ...$this->request(),
+            'tool_declarations' => $declarations,
+        ]);
+        $this->assertSame(
+            ['get_my_consultations', 'get_consultation_status'],
+            array_column($firstResponse['tool_calls'], 'name')
+        );
+
+        $finalResponse = $provider->complete([
+            ...$this->request(),
+            'tool_declarations' => $declarations,
+            'continuation' => $firstResponse['continuation'],
+            'tool_responses' => [
+                [
+                    'id' => 'call-1',
+                    'name' => 'get_my_consultations',
+                    'response' => ['ok' => true],
+                ],
+                [
+                    'id' => 'call-2',
+                    'name' => 'get_consultation_status',
+                    'response' => ['ok' => true],
+                ],
+            ],
+        ]);
+
+        $this->assertStringStartsWith('Done safely.', $finalResponse['message']);
+        $this->assertSame('stop', $finalResponse['finish_reason']);
+    }
+
+    public function testRejectsMalformedFunctionCallsAndCallsWithoutDeclarations(): void
+    {
+        foreach ([
+            [
+                'functionCall' => [
+                    'name' => 'invalid name',
+                    'args' => new \stdClass(),
+                ],
+            ],
+            [
+                'functionCall' => [
+                    'name' => 'list_available_slots',
+                    'args' => new \stdClass(),
+                    'unknown' => true,
+                ],
+            ],
+        ] as $part) {
+            $exception = $this->providerException(
+                fn () => $this->provider($this->client([
+                    $this->functionCallResponse([$part]),
+                ]))->complete([
+                    ...$this->request(),
+                    'tool_declarations' => [$this->toolDeclaration()],
+                ])
+            );
+            $this->assertSame(
+                AgentProviderException::INVALID_PROVIDER_RESPONSE,
+                $exception->category()
+            );
+        }
+
+        $exception = $this->providerException(
+            fn () => $this->provider($this->client([
+                $this->functionCallResponse([[
+                    'functionCall' => [
+                        'name' => 'list_available_slots',
+                        'args' => new \stdClass(),
+                    ],
+                ]]),
+            ]))->complete($this->request())
+        );
         $this->assertSame(
             AgentProviderException::INVALID_PROVIDER_RESPONSE,
             $exception->category()
@@ -619,6 +818,50 @@ final class GeminiProviderTest extends CIUnitTestCase
             $finishReason,
             $status
         );
+    }
+
+    private function functionCallResponse(
+        array $parts,
+        bool $partsAreProviderObjects = false
+    ): ResponseInterface {
+        if ($partsAreProviderObjects) {
+            $content = json_decode(
+                json_encode(
+                    ['role' => 'model', 'parts' => $parts],
+                    JSON_THROW_ON_ERROR
+                ),
+                false,
+                32,
+                JSON_THROW_ON_ERROR
+            );
+        } else {
+            $content = ['role' => 'model', 'parts' => $parts];
+        }
+
+        return $this->rawProviderResponse(json_encode([
+            'candidates' => [[
+                'finishReason' => 'STOP',
+                'content' => $content,
+            ]],
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    private function toolDeclaration(
+        string $name = 'list_available_slots'
+    ): array {
+        return [
+            'name' => $name,
+            'description' => 'Lists available slots.',
+            'parameters' => [
+                'type' => 'object',
+                'properties' => [
+                    'doctor_profile_id' => ['type' => 'integer'],
+                    'date' => ['type' => 'string'],
+                ],
+                'required' => ['doctor_profile_id', 'date'],
+                'additionalProperties' => false,
+            ],
+        ];
     }
 
     private function rawProviderResponse(

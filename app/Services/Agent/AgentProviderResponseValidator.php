@@ -9,12 +9,16 @@ final class AgentProviderResponseValidator
      *     message: string|null,
      *     tool_calls: list<array{id: string, name: string, arguments: array}>,
      *     usage: array{prompt_tokens: int|null, completion_tokens: int|null},
-     *     finish_reason: 'stop'|'tool_calls'
+     *     finish_reason: 'stop'|'tool_calls',
+     *     continuation?: AgentContinuationState
      * }
      */
     public function validate(array $response): array
     {
         $expectedKeys = ['message', 'tool_calls', 'usage', 'finish_reason'];
+        if (array_key_exists('continuation', $response)) {
+            $expectedKeys[] = 'continuation';
+        }
         $actualKeys = array_keys($response);
         sort($expectedKeys);
         sort($actualKeys);
@@ -61,6 +65,8 @@ final class AgentProviderResponseValidator
                 ! is_string($toolCall['id'])
                 || trim($toolCall['id']) === ''
                 || strlen($toolCall['id']) > 128
+                || ! mb_check_encoding($toolCall['id'], 'UTF-8')
+                || preg_match('/[\x00-\x1F\x7F]/', $toolCall['id']) === 1
                 || ! is_string($toolCall['name'])
                 || preg_match(
                     '/^[a-z][a-z0-9_]{0,63}$/D',
@@ -75,6 +81,16 @@ final class AgentProviderResponseValidator
         $hasToolCalls = $response['tool_calls'] !== [];
         $message = $response['message'];
         if (
+            ($hasToolCalls
+                !== array_key_exists('continuation', $response))
+            || (
+                array_key_exists('continuation', $response)
+                && ! (
+                    $response['continuation']
+                    instanceof AgentContinuationState
+                )
+            )
+            ||
             ($message !== null && ! is_string($message))
             || ($message === null && ! $hasToolCalls)
             || (

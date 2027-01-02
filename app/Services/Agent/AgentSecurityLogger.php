@@ -16,6 +16,11 @@ class AgentSecurityLogger
         'agent.authorization.denied',
         'agent.provider.completed',
         'agent.provider.failed',
+        'agent.tool.completed',
+        'agent.tool.failed',
+        'agent.execution.limit_reached',
+        'agent.run.completed',
+        'agent.run.failed',
     ];
 
     private LoggerInterface $logger;
@@ -43,6 +48,8 @@ class AgentSecurityLogger
             'agent.output.blocked',
             'agent.authorization.denied',
             'agent.provider.failed' => 'warning',
+            'agent.tool.failed',
+            'agent.run.failed' => 'warning',
             default => 'notice',
         };
 

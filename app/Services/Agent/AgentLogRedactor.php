@@ -26,6 +26,11 @@ class AgentLogRedactor
             'denied',
             'completed',
             'provider_failed',
+            'tool_completed',
+            'tool_failed',
+            'limit_reached',
+            'run_completed',
+            'run_failed',
         ],
         'error_category' => [
             'invalid_request',
@@ -47,6 +52,32 @@ class AgentLogRedactor
             'local_validation_failure',
             'transport_failure',
             'invalid_request',
+            'unknown_tool',
+            'disabled_tool',
+            'invalid_arguments',
+            'authorization_denied',
+            'tool_failure',
+            'invalid_result',
+            'execution_limit',
+            'tool_timeout',
+            'audit_failure',
+            'provider_failure',
+            'processing_not_approved',
+            'authentication_required',
+            'invalid_output',
+        ],
+        'tool_name' => [
+            'list_available_slots',
+            'get_my_consultations',
+            'get_consultation_status',
+        ],
+        'tool_category' => ['read'],
+        'limit_category' => [
+            'model_requests',
+            'tool_calls_per_response',
+            'total_tool_calls',
+            'tool_timeout',
+            'run_timeout',
         ],
     ];
 
@@ -83,12 +114,22 @@ class AgentLogRedactor
             if (
                 in_array(
                     $key,
-                    ['request_bytes', 'duration_ms', 'retry_count'],
+                    [
+                        'request_bytes',
+                        'duration_ms',
+                        'retry_count',
+                        'model_request_count',
+                        'tool_call_count',
+                    ],
                     true
                 )
                 && is_int($value)
                 && $value >= 0
-                && ($key !== 'retry_count' || $value <= 1)
+                && (
+                    ($key !== 'retry_count' || $value <= 1)
+                    && ($key !== 'model_request_count' || $value <= 6)
+                    && ($key !== 'tool_call_count' || $value <= 8)
+                )
             ) {
                 $safe[$key] = $value;
                 continue;

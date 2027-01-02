@@ -4,8 +4,23 @@ namespace Config;
 
 use App\Services\DelegatedInternalTokenService;
 use App\Services\KnowledgeIndexingExecutionClient;
+use App\Services\Agent\AgentOrchestrator;
+use App\Services\Agent\AgentSecurityLogger;
+use App\Services\Agent\AgentToolExecutor;
+use App\Services\Agent\AgentToolRegistry;
+use App\Services\Agent\EmergencyHandler;
+use App\Services\Agent\OutputGuardrails;
+use App\Services\Agent\Tools\GetConsultationStatusTool;
+use App\Services\Agent\Tools\GetMyConsultationsTool;
+use App\Services\Agent\Tools\ListAvailableSlotsTool;
+use App\Services\AppointmentService;
+use App\Services\AuditLogService;
+use App\Services\AuthorizationService;
+use App\Services\AvailabilitySlotService;
+use App\Models\DoctorProfileModel;
 use App\Services\Agent\AgentProviderFactory;
 use CodeIgniter\Config\BaseService;
+use Config\AgentOrchestration as AgentOrchestrationConfig;
 
 /**
  * Services Configuration file.
@@ -30,6 +45,70 @@ class Services extends BaseService
         }
 
         return new AgentProviderFactory();
+    }
+
+    public static function agentToolRegistry(
+        bool $getShared = true
+    ): AgentToolRegistry {
+        if ($getShared) {
+            return static::getSharedInstance('agentToolRegistry');
+        }
+
+        $appointmentService = new AppointmentService();
+
+        return new AgentToolRegistry([
+            new ListAvailableSlotsTool(
+                new AvailabilitySlotService(),
+                new DoctorProfileModel()
+            ),
+            new GetMyConsultationsTool($appointmentService),
+            new GetConsultationStatusTool($appointmentService),
+        ]);
+    }
+
+    public static function agentToolExecutor(
+        bool $getShared = true
+    ): AgentToolExecutor {
+        if ($getShared) {
+            return static::getSharedInstance('agentToolExecutor');
+        }
+
+        return new AgentToolExecutor(
+            static::agentToolRegistry(),
+            new AuthorizationService(),
+            new AuditLogService(),
+            new AgentSecurityLogger(),
+            config: new AgentOrchestrationConfig()
+        );
+    }
+
+    public static function agentOrchestrator(
+        bool $getShared = true
+    ): AgentOrchestrator {
+        if ($getShared) {
+            return static::getSharedInstance('agentOrchestrator');
+        }
+
+        $logger = new AgentSecurityLogger();
+        $config = new AgentOrchestrationConfig();
+        $toolExecutor = new AgentToolExecutor(
+            static::agentToolRegistry(),
+            new AuthorizationService(),
+            new AuditLogService(),
+            $logger,
+            config: $config
+        );
+
+        return new AgentOrchestrator(
+            static::agentProviderFactory()->create(),
+            static::agentToolRegistry(),
+            $toolExecutor,
+            new AuthorizationService(),
+            $config,
+            new EmergencyHandler(null, $logger),
+            new OutputGuardrails(null, $logger),
+            $logger
+        );
     }
 
     public static function knowledgeIndexingExecutionClient(
