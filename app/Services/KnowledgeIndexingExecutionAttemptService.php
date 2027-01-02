@@ -14,6 +14,7 @@ class KnowledgeIndexingExecutionAttemptService
     public const STATE_PREPARED = 'PREPARED';
     public const STATE_STARTED = 'STARTED';
     public const STATE_RUNNING = 'RUNNING';
+    public const STATE_FAILURE_REPORTED = 'FAILURE_REPORTED';
     public const STATE_COMPLETED = 'COMPLETED';
     public const STATE_FAILURE_ACCEPTED = 'FAILURE_ACCEPTED';
     public const STATE_OUTCOME_UNKNOWN = 'OUTCOME_UNKNOWN';
@@ -24,6 +25,7 @@ class KnowledgeIndexingExecutionAttemptService
         self::STATE_PREPARED,
         self::STATE_STARTED,
         self::STATE_RUNNING,
+        self::STATE_FAILURE_REPORTED,
         self::STATE_OUTCOME_UNKNOWN,
     ];
 
@@ -43,6 +45,7 @@ class KnowledgeIndexingExecutionAttemptService
         self::STATE_STARTED => [
             self::STATE_RUNNING,
             self::STATE_OUTCOME_UNKNOWN,
+            self::STATE_FAILURE_REPORTED,
             self::STATE_COMPLETED,
             self::STATE_FAILURE_ACCEPTED,
             self::STATE_RESOLVED_STOPPED,
@@ -50,11 +53,16 @@ class KnowledgeIndexingExecutionAttemptService
         self::STATE_RUNNING => [
             self::STATE_RUNNING,
             self::STATE_OUTCOME_UNKNOWN,
+            self::STATE_FAILURE_REPORTED,
             self::STATE_COMPLETED,
             self::STATE_FAILURE_ACCEPTED,
             self::STATE_RESOLVED_STOPPED,
         ],
         self::STATE_OUTCOME_UNKNOWN => [
+            self::STATE_COMPLETED,
+            self::STATE_FAILURE_ACCEPTED,
+        ],
+        self::STATE_FAILURE_REPORTED => [
             self::STATE_COMPLETED,
             self::STATE_FAILURE_ACCEPTED,
         ],
@@ -68,6 +76,14 @@ class KnowledgeIndexingExecutionAttemptService
         'LOCAL_PRE_REQUEST_FAILURE',
         'PYTHON_AUTHORIZATION_REJECTED',
         'PYTHON_REQUEST_REJECTED',
+    ];
+
+    private const FAILURE_REPORT_CLASSIFICATIONS = [
+        'AUTHORIZATION_REJECTED',
+        'EXECUTION_DEADLINE_EXCEEDED',
+        'INDEXING_EXECUTION_FAILED',
+        'INDEXING_PROVIDER_FAILED',
+        'RESULT_SUBMISSION_REJECTED',
     ];
 
     private BaseConnection $db;
@@ -93,6 +109,20 @@ class KnowledgeIndexingExecutionAttemptService
     public static function isRedispatchSafeState(string $state): bool
     {
         return in_array($state, self::REDISPATCH_SAFE_STATES, true);
+    }
+
+    public static function canAcceptResultState(string $state): bool
+    {
+        return in_array(
+            $state,
+            [
+                self::STATE_STARTED,
+                self::STATE_RUNNING,
+                self::STATE_FAILURE_REPORTED,
+                self::STATE_OUTCOME_UNKNOWN,
+            ],
+            true
+        );
     }
 
     public static function isLegalTransition(
@@ -245,12 +275,76 @@ class KnowledgeIndexingExecutionAttemptService
 
     public function markRunning(
         string $executionAttemptUuid,
-        array $claim
+        array $claim,
+        ?int $progressSequence = null
     ): array {
         return $this->transition(
             $executionAttemptUuid,
             $claim,
-            self::STATE_RUNNING
+            self::STATE_RUNNING,
+            null,
+            null,
+            $progressSequence
+        );
+    }
+
+    public function acceptStartCallback(array $identity): array
+    {
+        $executionAttemptUuid = (string) (
+            $identity['execution_attempt_uuid'] ?? ''
+        );
+
+        return $this->transition(
+            $executionAttemptUuid,
+            $identity,
+            self::STATE_STARTED,
+            null,
+            $identity
+        );
+    }
+
+    public function acceptProgressCallback(
+        array $identity,
+        int $progressSequence
+    ): array {
+        $executionAttemptUuid = (string) (
+            $identity['execution_attempt_uuid'] ?? ''
+        );
+
+        return $this->transition(
+            $executionAttemptUuid,
+            $identity,
+            self::STATE_RUNNING,
+            null,
+            $identity,
+            $progressSequence
+        );
+    }
+
+    public function acceptFailureCallback(
+        array $identity,
+        string $failureClassification
+    ): array {
+        if (! in_array(
+            $failureClassification,
+            self::FAILURE_REPORT_CLASSIFICATIONS,
+            true
+        )) {
+            throw new InvalidArgumentException(
+                'Execution failure classification is invalid.'
+            );
+        }
+
+        $executionAttemptUuid = (string) (
+            $identity['execution_attempt_uuid'] ?? ''
+        );
+
+        return $this->transition(
+            $executionAttemptUuid,
+            $identity,
+            self::STATE_FAILURE_REPORTED,
+            $failureClassification,
+            $identity
         );
     }
 
@@ -353,7 +447,9 @@ class KnowledgeIndexingExecutionAttemptService
         string $executionAttemptUuid,
         array $claim,
         string $nextState,
-        ?string $failureClassification = null
+        ?string $failureClassification = null,
+        ?array $callbackIdentity = null,
+        ?int $progressSequence = null
     ): array {
         if ($executionAttemptUuid === '') {
             throw new InvalidArgumentException(
@@ -437,6 +533,8 @@ class KnowledgeIndexingExecutionAttemptService
                     !== (int) $attempt['claim_attempt']
                 || (string) ($job['correlation_id'] ?? '')
                     !== (string) $attempt['correlation_id']
+                || (int) ($attempt['active_job_id'] ?? 0)
+                    !== (int) $job['id']
             ) {
                 throw new InvalidArgumentException(
                     'Execution attempt is not bound to the current P2 claim.'
@@ -444,7 +542,11 @@ class KnowledgeIndexingExecutionAttemptService
             }
             if (in_array(
                 $nextState,
-                [self::STATE_STARTED, self::STATE_RUNNING],
+                [
+                    self::STATE_STARTED,
+                    self::STATE_RUNNING,
+                    self::STATE_FAILURE_REPORTED,
+                ],
                 true
             )) {
                 $databaseNow = $this->databaseNow();
@@ -456,11 +558,72 @@ class KnowledgeIndexingExecutionAttemptService
                     );
                 }
             }
+            if ($callbackIdentity !== null) {
+                $this->assertCallbackIdentity(
+                    $callbackIdentity,
+                    $attempt,
+                    $outbox,
+                    $job
+                );
+            }
+
+            $currentState = (string) $attempt['execution_state'];
+            $isDuplicateStart = $nextState === self::STATE_STARTED
+                && $currentState === self::STATE_STARTED;
+            $isDuplicateFailure = $nextState === self::STATE_FAILURE_REPORTED
+                && $currentState === self::STATE_FAILURE_REPORTED
+                && (string) ($attempt['failure_classification'] ?? '')
+                    === $failureClassification;
+            $isDuplicateProgress = $nextState === self::STATE_RUNNING
+                && $currentState === self::STATE_RUNNING
+                && $progressSequence !== null
+                && $progressSequence
+                    === (int) ($attempt['last_progress_sequence'] ?? 0);
+
+            if (
+                $nextState === self::STATE_RUNNING
+                && $progressSequence !== null
+                && $progressSequence
+                    < (int) ($attempt['last_progress_sequence'] ?? 0)
+            ) {
+                throw new InvalidArgumentException(
+                    'Execution progress sequence is stale.'
+                );
+            }
+            if (
+                $nextState === self::STATE_RUNNING
+                && $progressSequence !== null
+                && $progressSequence
+                    === (int) ($attempt['last_progress_sequence'] ?? 0)
+                && ! $isDuplicateProgress
+            ) {
+                throw new InvalidArgumentException(
+                    'Execution progress sequence is invalid.'
+                );
+            }
+            if (
+                $isDuplicateStart
+                || $isDuplicateFailure
+                || $isDuplicateProgress
+            ) {
+                if (
+                    $this->db->transStatus() === false
+                    || ! $this->db->transCommit()
+                ) {
+                    throw new RuntimeException(
+                        'Unable to commit duplicate execution callback.'
+                    );
+                }
+
+                return $attempt;
+            }
+
             $updatedAttempt = $this->transitionWithinTransaction(
                 $attempt,
                 $nextState,
                 $failureClassification,
-                $job
+                $job,
+                $progressSequence
             );
 
             if ($this->db->transStatus() === false
@@ -482,7 +645,8 @@ class KnowledgeIndexingExecutionAttemptService
         array $attempt,
         string $nextState,
         ?string $failureClassification,
-        array $job
+        array $job,
+        ?int $progressSequence = null
     ): array {
         $currentState = (string) $attempt['execution_state'];
         if (! self::isLegalTransition($currentState, $nextState)) {
@@ -508,6 +672,39 @@ class KnowledgeIndexingExecutionAttemptService
         ) {
             throw new InvalidArgumentException(
                 'Authoritative non-execution evidence is required.'
+            );
+        }
+        if (
+            $nextState === self::STATE_FAILURE_REPORTED
+            && (
+                ! in_array(
+                    $currentState,
+                    [self::STATE_STARTED, self::STATE_RUNNING],
+                    true
+                )
+                || ! in_array(
+                    $failureClassification,
+                    self::FAILURE_REPORT_CLASSIFICATIONS,
+                    true
+                )
+            )
+        ) {
+            throw new InvalidArgumentException(
+                'Execution failure cannot be reported from this state.'
+            );
+        }
+        if (
+            $nextState === self::STATE_RUNNING
+            && $progressSequence !== null
+            && (
+                $progressSequence < 1
+                || $progressSequence > 4294967295
+                || $progressSequence
+                    <= (int) ($attempt['last_progress_sequence'] ?? 0)
+            )
+        ) {
+            throw new InvalidArgumentException(
+                'Execution progress sequence is invalid.'
             );
         }
         if ($failureClassification !== null
@@ -556,6 +753,10 @@ class KnowledgeIndexingExecutionAttemptService
             'heartbeat_at' => $nextState === self::STATE_RUNNING
                 ? $now
                 : ($attempt['heartbeat_at'] ?? null),
+            'last_progress_sequence' => $nextState === self::STATE_RUNNING
+                && $progressSequence !== null
+                    ? $progressSequence
+                    : (int) ($attempt['last_progress_sequence'] ?? 0),
             'terminal_at' => $terminal ? $now : null,
         ];
 
@@ -608,6 +809,37 @@ class KnowledgeIndexingExecutionAttemptService
             throw new InvalidArgumentException(
                 'Execution-attempt P2 claim identity does not match.'
             );
+        }
+    }
+
+    private function assertCallbackIdentity(
+        array $identity,
+        array $attempt,
+        array $outbox,
+        array $job
+    ): void {
+        $expected = [
+            'execution_attempt_uuid' => (
+                (string) $attempt['execution_attempt_uuid']
+            ),
+            'operation_id' => (string) ($job['operation_id'] ?? ''),
+            'correlation_id' => (string) $job['correlation_id'],
+            'organization_id' => (string) $job['organization_id'],
+            'outbox_event_id' => (string) $outbox['event_id'],
+            'claim_owner' => (string) $attempt['claim_owner'],
+            'fencing_token' => (int) $attempt['fencing_token'],
+            'claim_attempt' => (int) $attempt['claim_attempt'],
+        ];
+
+        foreach ($expected as $field => $value) {
+            if (
+                ! array_key_exists($field, $identity)
+                || $identity[$field] !== $value
+            ) {
+                throw new InvalidArgumentException(
+                    'Execution lifecycle identity does not match the active attempt.'
+                );
+            }
         }
     }
 

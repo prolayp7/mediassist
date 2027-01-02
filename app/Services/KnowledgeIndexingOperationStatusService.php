@@ -232,6 +232,21 @@ class KnowledgeIndexingOperationStatusService
                 : (string) $executionAttempt['execution_attempt_uuid'],
             'execution_attempt_state' => $executionAttemptState,
             'execution_attempt_unresolved' => $executionAttemptUnresolved,
+            'execution_attempt_blocks_redispatch' => (
+                $executionAttemptUnresolved
+            ),
+            'execution_attempt_started_at' => $executionAttempt === null
+                ? null
+                : ($executionAttempt['started_at'] ?? null),
+            'execution_attempt_last_heartbeat_at' => (
+                $executionAttempt['heartbeat_at'] ?? null
+            ),
+            'execution_attempt_terminal_at' => $executionAttempt === null
+                ? null
+                : ($executionAttempt['terminal_at'] ?? null),
+            'execution_attempt_failure_classification' => (
+                $executionAttempt['failure_classification'] ?? null
+            ),
             'legacy_redispatch_quarantined' => $legacyRedispatchQuarantined,
             'expected_vector_count' => (int) (
                 $job['expected_chunk_count'] ?? 0

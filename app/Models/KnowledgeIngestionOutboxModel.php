@@ -231,6 +231,9 @@ class KnowledgeIngestionOutboxModel extends Model
             'claim_owner' => $claimOwner,
             'fencing_token' => $fencingToken,
             'claim_attempt' => $claimAttempt,
+            'execution_attempt_uuid' => (string) (
+                $row['execution_attempt_uuid']
+            ),
         ];
     }
 
@@ -470,6 +473,7 @@ class KnowledgeIngestionOutboxModel extends Model
                     KnowledgeIndexingExecutionAttemptService::STATE_PREPARED,
                     KnowledgeIndexingExecutionAttemptService::STATE_STARTED,
                     KnowledgeIndexingExecutionAttemptService::STATE_RUNNING,
+                    KnowledgeIndexingExecutionAttemptService::STATE_FAILURE_REPORTED,
                     KnowledgeIndexingExecutionAttemptService::STATE_OUTCOME_UNKNOWN,
                     $limit,
                 ]

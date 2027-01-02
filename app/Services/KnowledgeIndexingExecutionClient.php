@@ -2,8 +2,7 @@
 
 namespace App\Services;
 
-use CodeIgniter\HTTP\CURLRequest;
-use CodeIgniter\HTTP\ResponseInterface;
+use CodeIgniter\HTTP\{CURLRequest,ResponseInterface};
 use InvalidArgumentException;
 use JsonException;
 use RuntimeException;
@@ -12,6 +11,9 @@ use Throwable;
 class KnowledgeIndexingExecutionClient
 {
     private const CONTRACT_VERSION = '5f-p6a-v1';
+    private const CREDENTIAL_BUNDLE_CONTRACT_VERSION = (
+        '5f-p6e-pre-b-v1'
+    );
     private const RESPONSE_CONTRACT_VERSION = '5f-p6e-a-v1';
     private const ENDPOINT_PATH = '/internal/v1/knowledge/indexing/execute';
     private const DEFAULT_P2_LEASE_SECONDS = 300;
@@ -292,6 +294,7 @@ class KnowledgeIndexingExecutionClient
             'operation_id',
             'correlation_id',
             'claim_context',
+            'execution_attempt_uuid',
             'tokens',
         ];
         if (
@@ -299,7 +302,7 @@ class KnowledgeIndexingExecutionClient
             || array_diff($expectedFields, array_keys($credentials)) !== []
             || array_diff(array_keys($credentials), $expectedFields) !== []
             || ($credentials['contract_version'] ?? null)
-                !== self::CONTRACT_VERSION
+                !== self::CREDENTIAL_BUNDLE_CONTRACT_VERSION
             || ($credentials['operation_id'] ?? null)
                 !== $request['operation_id']
             || ($credentials['correlation_id'] ?? null)
@@ -307,6 +310,18 @@ class KnowledgeIndexingExecutionClient
         ) {
             throw new RuntimeException(
                 'Delegated indexing credentials are invalid.'
+            );
+        }
+        if (
+            ! is_string($credentials['execution_attempt_uuid'])
+            || preg_match(
+                '/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-'
+                . '[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/i',
+                $credentials['execution_attempt_uuid']
+            ) !== 1
+        ) {
+            throw new RuntimeException(
+                'Delegated execution-attempt identity is invalid.'
             );
         }
 
@@ -342,6 +357,7 @@ class KnowledgeIndexingExecutionClient
             'generation_verify',
             'file_read',
             'indexing_result',
+            'execution_lifecycle',
         ];
         if (
             ! is_array($tokens)

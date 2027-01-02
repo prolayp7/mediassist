@@ -16,6 +16,7 @@ final class KnowledgeIndexingExecutionAttemptServiceTest extends CIUnitTestCase
             KnowledgeIndexingExecutionAttemptService::STATE_PREPARED,
             KnowledgeIndexingExecutionAttemptService::STATE_STARTED,
             KnowledgeIndexingExecutionAttemptService::STATE_RUNNING,
+            KnowledgeIndexingExecutionAttemptService::STATE_FAILURE_REPORTED,
             KnowledgeIndexingExecutionAttemptService::STATE_OUTCOME_UNKNOWN,
         ] as $state) {
             $this->assertTrue(
@@ -80,6 +81,18 @@ final class KnowledgeIndexingExecutionAttemptServiceTest extends CIUnitTestCase
                 KnowledgeIndexingExecutionAttemptService::STATE_COMPLETED
             )
         );
+        $this->assertTrue(
+            KnowledgeIndexingExecutionAttemptService::isLegalTransition(
+                KnowledgeIndexingExecutionAttemptService::STATE_FAILURE_REPORTED,
+                KnowledgeIndexingExecutionAttemptService::STATE_FAILURE_ACCEPTED
+            )
+        );
+        $this->assertFalse(
+            KnowledgeIndexingExecutionAttemptService::isLegalTransition(
+                KnowledgeIndexingExecutionAttemptService::STATE_FAILURE_REPORTED,
+                KnowledgeIndexingExecutionAttemptService::STATE_RESOLVED_STOPPED
+            )
+        );
         $this->assertFalse(
             KnowledgeIndexingExecutionAttemptService::isLegalTransition(
                 KnowledgeIndexingExecutionAttemptService::STATE_OUTCOME_UNKNOWN,
@@ -98,5 +111,27 @@ final class KnowledgeIndexingExecutionAttemptServiceTest extends CIUnitTestCase
                 KnowledgeIndexingExecutionAttemptService::STATE_PREPARED
             )
         );
+    }
+
+    public function testResultAcceptanceRequiresAnAuthenticatedStartedAttempt(): void
+    {
+        $this->assertFalse(
+            KnowledgeIndexingExecutionAttemptService::canAcceptResultState(
+                KnowledgeIndexingExecutionAttemptService::STATE_PREPARED
+            )
+        );
+        foreach ([
+            KnowledgeIndexingExecutionAttemptService::STATE_STARTED,
+            KnowledgeIndexingExecutionAttemptService::STATE_RUNNING,
+            KnowledgeIndexingExecutionAttemptService::STATE_FAILURE_REPORTED,
+            KnowledgeIndexingExecutionAttemptService::STATE_OUTCOME_UNKNOWN,
+        ] as $state) {
+            $this->assertTrue(
+                KnowledgeIndexingExecutionAttemptService::canAcceptResultState(
+                    $state
+                ),
+                $state
+            );
+        }
     }
 }

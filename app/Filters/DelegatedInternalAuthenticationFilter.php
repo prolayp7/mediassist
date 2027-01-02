@@ -99,6 +99,9 @@ class DelegatedInternalAuthenticationFilter implements FilterInterface
         );
         $scope = $claims['scope'] ?? null;
         $context = $claims['context'] ?? null;
+        if ($context instanceof \stdClass) {
+            $context = get_object_vars($context);
+        }
         $audience = (string) ($claims['aud'] ?? '');
 
         if (
@@ -136,6 +139,11 @@ class DelegatedInternalAuthenticationFilter implements FilterInterface
                 return $this->unauthorized();
             }
             $routeType = 'status';
+        } elseif ($scope === ['knowledge:indexing:lifecycle']) {
+            if ($audience !== 'mediassist-ai-rag-indexing-lifecycle') {
+                return $this->unauthorized();
+            }
+            $routeType = 'indexing_lifecycle';
         } else {
             return $this->unauthorized();
         }
@@ -179,6 +187,7 @@ class DelegatedInternalAuthenticationFilter implements FilterInterface
         $server['DELEGATED_INTERNAL_CONTEXT'] = $context;
         $server['DELEGATED_INTERNAL_OPERATION_ID'] =
             (string) $claims['operation_id'];
+        $server['DELEGATED_INTERNAL_SCOPE'] = $scope[0];
         $request->setGlobal('server', $server);
 
         return null;
@@ -234,7 +243,7 @@ class DelegatedInternalAuthenticationFilter implements FilterInterface
             ->setStatusCode(403)
             ->setJSON([
                 'success' => false,
-                'message' => 'The delegated file authorization is invalid.',
+                'message' => 'The delegated internal authorization is invalid.',
             ]);
     }
 

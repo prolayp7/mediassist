@@ -25,6 +25,9 @@ final class KnowledgeIndexingExecutionClientTest extends CIUnitTestCase
     private const OUTBOX_EVENT_ID = (
         '33333333-3333-4333-8333-333333333333'
     );
+    private const EXECUTION_ATTEMPT_UUID = (
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    );
     private const EXECUTE_TOKEN = 'synthetic-index-execute-token';
 
     public function testPostsCanonicalRequestAndAcceptsCompletedResponse(): void
@@ -463,7 +466,7 @@ final class KnowledgeIndexingExecutionClientTest extends CIUnitTestCase
     private function credentialBundle(): array
     {
         return [
-            'contract_version' => '5f-p6a-v1',
+            'contract_version' => '5f-p6e-pre-b-v1',
             'operation_id' => self::OPERATION_ID,
             'correlation_id' => self::CORRELATION_ID,
             'claim_context' => [
@@ -472,11 +475,13 @@ final class KnowledgeIndexingExecutionClientTest extends CIUnitTestCase
                 'fencing_token' => 9,
                 'claim_attempt' => 2,
             ],
+            'execution_attempt_uuid' => self::EXECUTION_ATTEMPT_UUID,
             'tokens' => [
                 'index_execute' => self::EXECUTE_TOKEN,
                 'generation_verify' => 'synthetic-generation-token',
                 'file_read' => 'synthetic-file-token',
                 'indexing_result' => 'synthetic-result-token',
+                'execution_lifecycle' => 'synthetic-lifecycle-token',
             ],
         ];
     }

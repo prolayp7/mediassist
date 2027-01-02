@@ -216,6 +216,27 @@ $routes->group('api/v1', [
         ]
     );
 
+    $routes->group(
+        'internal/knowledge/indexing/execution',
+        [
+            'filter' => 'delegated-internal',
+        ],
+        static function ($routes) {
+            $routes->post(
+                'start',
+                'InternalIndexingExecutionLifecycleController::start'
+            );
+            $routes->post(
+                'progress',
+                'InternalIndexingExecutionLifecycleController::progress'
+            );
+            $routes->post(
+                'failure',
+                'InternalIndexingExecutionLifecycleController::failure'
+            );
+        }
+    );
+
     $routes->get(
         'internal/knowledge/operations/(:segment)/status',
         'InternalIndexingOperationStatusController::show/$1',

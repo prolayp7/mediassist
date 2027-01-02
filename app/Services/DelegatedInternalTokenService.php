@@ -11,6 +11,9 @@ class DelegatedInternalTokenService
 {
     private const ALGORITHM = 'EdDSA';
     private const TOKEN_TYPE = 'knowledge';
+    private const CREDENTIAL_BUNDLE_CONTRACT_VERSION = (
+        '5f-p6e-pre-b-v1'
+    );
 
     private string $issuer;
     private string $subject;
@@ -219,6 +222,7 @@ class DelegatedInternalTokenService
                     'claim_owner',
                     'fencing_token',
                     'claim_attempt',
+                    'execution_attempt_uuid',
                 ],
                 array_keys($claimContext)
             ) !== []
@@ -229,6 +233,7 @@ class DelegatedInternalTokenService
                     'claim_owner',
                     'fencing_token',
                     'claim_attempt',
+                    'execution_attempt_uuid',
                 ]
             ) !== []
         ) {
@@ -236,6 +241,21 @@ class DelegatedInternalTokenService
                 'The matching P2 claim is not active.'
             );
         }
+        $executionAttemptUuid = (string) (
+            $claimContext['execution_attempt_uuid']
+        );
+        if (
+            preg_match(
+                '/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-'
+                . '[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/i',
+                $executionAttemptUuid
+            ) !== 1
+        ) {
+            throw new InvalidArgumentException(
+                'The active execution attempt identity is invalid.'
+            );
+        }
+        unset($claimContext['execution_attempt_uuid']);
 
         $fileContext = [
             'organization_id' => $operationContext['organization_id'],
@@ -295,12 +315,23 @@ class DelegatedInternalTokenService
             ),
         ];
         $resultContext = array_merge($resultContext, $claimContext);
+        $lifecycleContext = [
+            'organization_id' => $operationContext['organization_id'],
+            'operation_id' => $operationId,
+            'correlation_id' => $correlationId,
+            'execution_attempt_uuid' => $executionAttemptUuid,
+        ];
+        $lifecycleContext = array_merge(
+            $lifecycleContext,
+            $claimContext
+        );
 
         $bundle = [
-            'contract_version' => '5f-p6a-v1',
+            'contract_version' => self::CREDENTIAL_BUNDLE_CONTRACT_VERSION,
             'operation_id' => $operationId,
             'correlation_id' => $correlationId,
             'claim_context' => $claimContext,
+            'execution_attempt_uuid' => $executionAttemptUuid,
             'tokens' => [
                 'index_execute' => $this->issue(
                     'mediassist-ai-rag-index-execute',
@@ -325,6 +356,12 @@ class DelegatedInternalTokenService
                     'knowledge:indexing:result',
                     $operationId,
                     $resultContext
+                ),
+                'execution_lifecycle' => $this->issue(
+                    'mediassist-ai-rag-indexing-lifecycle',
+                    'knowledge:indexing:lifecycle',
+                    $operationId,
+                    $lifecycleContext
                 ),
             ],
         ];
@@ -386,6 +423,9 @@ class DelegatedInternalTokenService
             'knowledge:generation:verify' => 'mediassist-ai-rag-generation',
             'knowledge:indexing:result' => (
                 'mediassist-ai-rag-indexing-result'
+            ),
+            'knowledge:indexing:lifecycle' => (
+                'mediassist-ai-rag-indexing-lifecycle'
             ),
             'knowledge:index:execute' => (
                 'mediassist-ai-rag-index-execute'
@@ -468,6 +508,16 @@ class DelegatedInternalTokenService
                 'fencing_token',
                 'claim_attempt',
             ],
+            'knowledge:indexing:lifecycle' => [
+                'organization_id',
+                'operation_id',
+                'correlation_id',
+                'execution_attempt_uuid',
+                'outbox_event_id',
+                'claim_owner',
+                'fencing_token',
+                'claim_attempt',
+            ],
         ][$scope] ?? null;
 
         if (
@@ -480,7 +530,11 @@ class DelegatedInternalTokenService
             );
         }
 
-        $integerFields = ['expected_length', 'fencing_token', 'claim_attempt'];
+        $integerFields = [
+            'expected_length',
+            'fencing_token',
+            'claim_attempt',
+        ];
         foreach ($fields as $field) {
             if (in_array($field, $integerFields, true)) {
                 if (

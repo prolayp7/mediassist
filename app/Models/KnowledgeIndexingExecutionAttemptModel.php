@@ -27,6 +27,7 @@ class KnowledgeIndexingExecutionAttemptModel extends Model
         'updated_at',
         'started_at',
         'heartbeat_at',
+        'last_progress_sequence',
         'terminal_at',
     ];
     protected $useTimestamps = false;

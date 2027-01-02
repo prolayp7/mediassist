@@ -175,7 +175,7 @@ class KnowledgeIndexingResultService
                 $executionAttempt === null
                 || (int) ($executionAttempt['active_job_id'] ?? 0)
                     !== (int) $job['id']
-                || ! KnowledgeIndexingExecutionAttemptService::isUnresolvedState(
+                || ! KnowledgeIndexingExecutionAttemptService::canAcceptResultState(
                     (string) $executionAttempt['execution_state']
                 )
             ) {
