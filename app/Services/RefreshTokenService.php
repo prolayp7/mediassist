@@ -5,7 +5,6 @@ namespace App\Services;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use DateTimeImmutable;
-use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
 
@@ -38,7 +37,7 @@ class RefreshTokenService
         int $userId,
         array $context = []
     ): array {
-        $this->validateUserId($userId);
+        validateUserId($userId);
 
         $rawToken = $this->generateToken();
         $tokenHash = $this->hashToken($rawToken);
@@ -350,7 +349,7 @@ class RefreshTokenService
      */
     public function revokeAllForUser(int $userId): bool
     {
-        $this->validateUserId($userId);
+        validateUserId($userId);
 
         $this->db->transBegin();
 
@@ -441,15 +440,6 @@ class RefreshTokenService
             substr($hex, 16, 4),
             substr($hex, 20, 12)
         );
-    }
-
-    private function validateUserId(int $userId): void
-    {
-        if ($userId <= 0) {
-            throw new InvalidArgumentException(
-                'A valid user ID is required.'
-            );
-        }
     }
 
     private function normalizeContextValue(
