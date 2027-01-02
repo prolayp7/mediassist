@@ -30,8 +30,6 @@ final class AgentToolExecutionTest extends CIUnitTestCase
 
         $this->assertSame($tool, $registry->get('sample_read'));
         $this->assertNull($registry->get('unknown_tool'));
-        $this->assertTrue($registry->isDisabled('create_booking_request'));
-        $this->assertTrue($registry->isDisabled('cancel_consultation'));
         $this->assertTrue($registry->isDisabled('search_knowledge_base'));
         $this->assertSame(['sample_read'], array_column(
             $registry->functionDeclarations(),
@@ -47,14 +45,16 @@ final class AgentToolExecutionTest extends CIUnitTestCase
 
         $this->assertSame(
             [
+                'cancel_consultation',
+                'create_booking_request',
                 'get_consultation_status',
                 'get_my_consultations',
                 'list_available_slots',
             ],
             $names
         );
-        $this->assertNull($registry->get('create_booking_request'));
-        $this->assertNull($registry->get('cancel_consultation'));
+        $this->assertNotNull($registry->get('create_booking_request'));
+        $this->assertNotNull($registry->get('cancel_consultation'));
         $this->assertNull($registry->get('search_knowledge_base'));
     }
 
@@ -62,7 +62,7 @@ final class AgentToolExecutionTest extends CIUnitTestCase
     {
         foreach ([
             ['name' => 'unknown_tool', 'category' => AgentToolException::UNKNOWN_TOOL],
-            ['name' => 'create_booking_request', 'category' => AgentToolException::DISABLED_TOOL],
+            ['name' => 'search_knowledge_base', 'category' => AgentToolException::DISABLED_TOOL],
         ] as $case) {
             $tool = new RecordingAgentTool();
             $exception = $this->executeExpectingFailure(
@@ -607,7 +607,8 @@ final class RecordingAgentTool implements AgentToolInterface
     public function execute(
         int $authenticatedUserId,
         array $arguments,
-        AgentExecutionDeadline $deadline
+        AgentExecutionDeadline $deadline,
+        ?string $conversationId = null
     ): array
     {
         $this->executionCount++;

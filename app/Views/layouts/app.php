@@ -69,6 +69,7 @@
             </div>
 
             <div id="floatingTextMode">
+                <div id="floatingPendingActions" class="mb-2"></div>
                 <div id="floatingTextMessages"
                      class="floating-assistant-messages"
                      role="log"

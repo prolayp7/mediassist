@@ -14,6 +14,9 @@ use App\Services\Agent\OutputGuardrails;
 use App\Services\Agent\Tools\GetConsultationStatusTool;
 use App\Services\Agent\Tools\GetMyConsultationsTool;
 use App\Services\Agent\Tools\ListAvailableSlotsTool;
+use App\Services\Agent\Tools\CreateBookingRequestTool;
+use App\Services\Agent\Tools\CancelConsultationRequestTool;
+use App\Services\Agent\AgentPendingActionService;
 use App\Services\AppointmentService;
 use App\Services\AuditLogService;
 use App\Services\AuthorizationService;
@@ -106,6 +109,18 @@ class Services extends BaseService
             ),
             new GetMyConsultationsTool($appointmentService),
             new GetConsultationStatusTool($appointmentService),
+            new CreateBookingRequestTool(
+                new AgentPendingActionService(
+                    $db,
+                    appointmentService: $appointmentService
+                )
+            ),
+            new CancelConsultationRequestTool(
+                new AgentPendingActionService(
+                    $db,
+                    appointmentService: $appointmentService
+                )
+            ),
         ]);
     }
 

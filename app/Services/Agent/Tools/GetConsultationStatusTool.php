@@ -83,7 +83,8 @@ final class GetConsultationStatusTool implements AgentToolInterface
     public function execute(
         int $authenticatedUserId,
         array $arguments,
-        AgentExecutionDeadline $deadline
+        AgentExecutionDeadline $deadline,
+        ?string $conversationId = null
     ): array
     {
         try {

@@ -7,8 +7,6 @@ use InvalidArgumentException;
 final class AgentToolRegistry
 {
     private const DISABLED_TOOLS = [
-        'create_booking_request',
-        'cancel_consultation',
         'search_knowledge_base',
     ];
 
@@ -43,7 +41,11 @@ final class AgentToolRegistry
                     '/^[a-z][a-z0-9.]*$/D',
                     $tool->requiredPermission()
                 ) !== 1
-                || $tool->category() !== 'read'
+                || ! in_array(
+                    $tool->category(),
+                    ['read', 'pending_mutation'],
+                    true
+                )
                 || $tool->allowedRoles() === []
             ) {
                 throw new InvalidArgumentException(

@@ -39,7 +39,8 @@ final class AgentToolExecutor
         int $authenticatedUserId,
         array $calls,
         int $priorToolCallCount,
-        float $runDeadline
+        float $runDeadline,
+        ?string $conversationId = null
     ): array {
         if (
             $authenticatedUserId <= 0
@@ -138,7 +139,8 @@ final class AgentToolExecutor
                     $authenticatedUserId,
                     $validatedCall,
                     $deadline,
-                    $startedAt
+                    $startedAt,
+                    $conversationId
                 ): array {
                     $this->authorize(
                         $authenticatedUserId,
@@ -148,7 +150,8 @@ final class AgentToolExecutor
                     $result = $validatedCall['tool']->execute(
                         $authenticatedUserId,
                         $validatedCall['arguments'],
-                        $deadline
+                        $deadline,
+                        $conversationId
                     );
                     $deadline->assertActive();
 

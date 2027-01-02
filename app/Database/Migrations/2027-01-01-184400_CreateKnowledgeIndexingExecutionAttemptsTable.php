@@ -9,27 +9,44 @@ class CreateKnowledgeIndexingExecutionAttemptsTable extends Migration
 {
     public function up()
     {
-        $this->forge->addColumn('knowledge_ingestion_outbox', [
-            'legacy_execution_unresolved' => [
-                'type' => 'TINYINT',
-                'unsigned' => true,
-                'default' => 0,
-                'after' => 'fencing_token',
-            ],
-        ]);
-        $this->forge->addKey(
-            ['job_id', 'legacy_execution_unresolved'],
-            false,
-            false,
+        if (!$this->db->fieldExists(
+            'legacy_execution_unresolved',
+            'knowledge_ingestion_outbox'
+        )) {
+            $this->forge->addColumn('knowledge_ingestion_outbox', [
+                'legacy_execution_unresolved' => [
+                    'type' => 'TINYINT',
+                    'unsigned' => true,
+                    'default' => 0,
+                    'after' => 'fencing_token',
+                ],
+            ]);
+        }
+
+        if (!$this->indexExists(
+            'knowledge_ingestion_outbox',
             'idx_knowledge_outbox_legacy_execution'
-        );
-        $this->forge->addKey(
-            ['id', 'job_id'],
-            false,
-            true,
+        )) {
+            $this->forge->addKey(
+                ['job_id', 'legacy_execution_unresolved'],
+                false,
+                false,
+                'idx_knowledge_outbox_legacy_execution'
+            );
+            $this->forge->processIndexes('knowledge_ingestion_outbox');
+        }
+        if (!$this->indexExists(
+            'knowledge_ingestion_outbox',
             'uq_knowledge_outbox_id_job'
-        );
-        $this->forge->processIndexes('knowledge_ingestion_outbox');
+        )) {
+            $this->forge->addKey(
+                ['id', 'job_id'],
+                false,
+                true,
+                'uq_knowledge_outbox_id_job'
+            );
+            $this->forge->processIndexes('knowledge_ingestion_outbox');
+        }
 
         $this->db->query("
             UPDATE knowledge_ingestion_outbox o
@@ -146,56 +163,109 @@ class CreateKnowledgeIndexingExecutionAttemptsTable extends Migration
             ['outbox_id', 'job_id'],
             'knowledge_ingestion_outbox',
             ['id', 'job_id'],
-            'CASCADE',
+            'RESTRICT',
             'RESTRICT',
             'fk_knowledge_execution_attempt_outbox_job'
         );
-        $this->forge->createTable(
-            'knowledge_indexing_execution_attempts',
-            true,
-            ['ENGINE' => 'InnoDB']
-        );
+        if (!$this->db->tableExists(
+            'knowledge_indexing_execution_attempts'
+        )) {
+            $this->forge->createTable(
+                'knowledge_indexing_execution_attempts',
+                true,
+                ['ENGINE' => 'InnoDB']
+            );
+        } else {
+            $this->db->query(
+                'ALTER TABLE knowledge_indexing_execution_attempts
+                 DROP FOREIGN KEY fk_knowledge_execution_attempt_outbox_job'
+            );
+            $this->db->query("
+                ALTER TABLE knowledge_indexing_execution_attempts
+                ADD CONSTRAINT fk_knowledge_execution_attempt_outbox_job
+                FOREIGN KEY (outbox_id, job_id)
+                REFERENCES knowledge_ingestion_outbox (id, job_id)
+                ON DELETE RESTRICT
+                ON UPDATE RESTRICT
+            ");
+        }
 
-        $this->db->query("
-            ALTER TABLE knowledge_indexing_execution_attempts
-            ADD CONSTRAINT chk_knowledge_execution_attempt_state
-            CHECK (execution_state IN (
-                'PREPARED',
-                'STARTED',
-                'RUNNING',
-                'COMPLETED',
-                'FAILURE_ACCEPTED',
-                'OUTCOME_UNKNOWN',
-                'RESOLVED_NOT_EXECUTED',
-                'RESOLVED_STOPPED'
-            ))
-        ");
-        $this->db->query("
-            ALTER TABLE knowledge_indexing_execution_attempts
-            ADD CONSTRAINT chk_knowledge_execution_attempt_active_slot
-            CHECK (
-                (
-                    execution_state IN (
-                        'PREPARED',
-                        'STARTED',
-                        'RUNNING',
-                        'OUTCOME_UNKNOWN'
+        if (!$this->constraintExists(
+            'knowledge_indexing_execution_attempts',
+            'chk_knowledge_execution_attempt_state'
+        )) {
+            $this->db->query("
+                ALTER TABLE knowledge_indexing_execution_attempts
+                ADD CONSTRAINT chk_knowledge_execution_attempt_state
+                CHECK (execution_state IN (
+                    'PREPARED',
+                    'STARTED',
+                    'RUNNING',
+                    'COMPLETED',
+                    'FAILURE_ACCEPTED',
+                    'OUTCOME_UNKNOWN',
+                    'RESOLVED_NOT_EXECUTED',
+                    'RESOLVED_STOPPED'
+                ))
+            ");
+        }
+        if (!$this->constraintExists(
+            'knowledge_indexing_execution_attempts',
+            'chk_knowledge_execution_attempt_active_slot'
+        )) {
+            $this->db->query("
+                ALTER TABLE knowledge_indexing_execution_attempts
+                ADD CONSTRAINT chk_knowledge_execution_attempt_active_slot
+                CHECK (
+                    (
+                        execution_state IN (
+                            'PREPARED',
+                            'STARTED',
+                            'RUNNING',
+                            'OUTCOME_UNKNOWN'
+                        )
+                        AND active_job_id = job_id
+                        AND terminal_at IS NULL
                     )
-                    AND active_job_id = job_id
-                    AND terminal_at IS NULL
-                )
-                OR (
-                    execution_state IN (
-                        'COMPLETED',
-                        'FAILURE_ACCEPTED',
-                        'RESOLVED_NOT_EXECUTED',
-                        'RESOLVED_STOPPED'
+                    OR (
+                        execution_state IN (
+                            'COMPLETED',
+                            'FAILURE_ACCEPTED',
+                            'RESOLVED_NOT_EXECUTED',
+                            'RESOLVED_STOPPED'
+                        )
+                        AND active_job_id IS NULL
+                        AND terminal_at IS NOT NULL
                     )
-                    AND active_job_id IS NULL
-                    AND terminal_at IS NOT NULL
                 )
-            )
-        ");
+            ");
+        }
+    }
+
+    private function indexExists(string $table, string $index): bool
+    {
+        return $this->db->query(
+            'SELECT 1
+             FROM information_schema.STATISTICS
+             WHERE TABLE_SCHEMA = DATABASE()
+               AND TABLE_NAME = ?
+               AND INDEX_NAME = ?
+             LIMIT 1',
+            [$table, $index]
+        )->getNumRows() > 0;
+    }
+
+    private function constraintExists(string $table, string $constraint): bool
+    {
+        return $this->db->query(
+            'SELECT 1
+             FROM information_schema.TABLE_CONSTRAINTS
+             WHERE CONSTRAINT_SCHEMA = DATABASE()
+               AND TABLE_NAME = ?
+               AND CONSTRAINT_NAME = ?
+             LIMIT 1',
+            [$table, $constraint]
+        )->getNumRows() > 0;
     }
 
     public function down()

@@ -141,7 +141,11 @@ class AgentConversationController extends BaseController
 
             $orchestrator = $this->orchestrator
                 ?? \Config\Services::agentOrchestrator();
-            $result = $orchestrator->run($this->request, $message);
+            $result = $orchestrator->run(
+                $this->request,
+                $message,
+                $conversationId
+            );
 
             return $this->response->setJSON([
                 'success' => true,
@@ -150,7 +154,8 @@ class AgentConversationController extends BaseController
                     'conversation_id' => $conversationId,
                     'role' => 'assistant',
                     'content' => $result['message'],
-                    'pending_action_ids' => [],
+                    'pending_action_ids' =>
+                        $result['pending_action_ids'] ?? [],
                     'disclaimer' => config(
                         \Config\AgentGuardrails::class
                     )->disclaimer,

@@ -134,6 +134,24 @@ $routes->group('api/v1', [
             'AgentVoiceController::bind/$1',
             ['filter' => 'csrf-protection']
         );
+        $routes->get(
+            'pending-actions',
+            'AgentPendingActionController::index'
+        );
+        $routes->get(
+            'pending-actions/([0-9]+)',
+            'AgentPendingActionController::show/$1'
+        );
+        $routes->post(
+            'pending-actions/([0-9]+)/approve',
+            'AgentPendingActionController::approve/$1',
+            ['filter' => 'csrf-protection']
+        );
+        $routes->post(
+            'pending-actions/([0-9]+)/reject',
+            'AgentPendingActionController::reject/$1',
+            ['filter' => 'csrf-protection']
+        );
     });
 
     $routes->group('agent/voice/tools', [

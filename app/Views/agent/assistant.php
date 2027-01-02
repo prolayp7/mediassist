@@ -18,6 +18,7 @@
 
     <div class="card agent-chat-card shadow-sm">
         <div class="card-body d-flex flex-column">
+            <div id="agentPendingActions" class="mb-3"></div>
             <div id="agentConversation"
                  class="agent-conversation"
                  role="log"
