@@ -88,6 +88,10 @@ class AddIndexingOperationIdentityToJobs extends Migration
 
     public function down()
     {
+        $this->db->query(
+            'ALTER TABLE knowledge_ingestion_jobs
+             DROP FOREIGN KEY fk_knowledge_ingestion_jobs_generation'
+        );
         $this->forge->dropKey(
             'knowledge_ingestion_jobs',
             'idx_knowledge_ingestion_jobs_generation_operation'
@@ -96,6 +100,14 @@ class AddIndexingOperationIdentityToJobs extends Migration
             'knowledge_ingestion_jobs',
             'idx_knowledge_ingestion_jobs_organization_operation'
         );
+        $this->db->query("
+            ALTER TABLE knowledge_ingestion_jobs
+            ADD CONSTRAINT fk_knowledge_ingestion_jobs_generation
+            FOREIGN KEY (target_generation_id)
+            REFERENCES knowledge_index_generations (id)
+            ON UPDATE SET NULL
+            ON DELETE RESTRICT
+        ");
         $this->forge->dropColumn(
             'knowledge_ingestion_jobs',
             [

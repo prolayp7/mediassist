@@ -122,11 +122,8 @@ class StripePaymentService
         } catch (ApiErrorException $e) {
             log_message(
                 'error',
-                'Stripe PaymentIntent creation failed for payment {paymentId}: {message}',
-                [
-                    'paymentId' => $paymentId,
-                    'message' => $e->getMessage(),
-                ]
+                'Stripe PaymentIntent creation failed for payment {paymentId}.',
+                ['paymentId' => $paymentId]
             );
 
             throw new RuntimeException(
@@ -178,14 +175,11 @@ class StripePaymentService
                         'idempotency_key' =>
                             'cancel-expired-consultation-payment-' . $paymentId,
                     ]);
-                } catch (ApiErrorException $e) {
+                } catch (ApiErrorException) {
                     log_message(
                         'error',
-                        'Unable to cancel expired Stripe PaymentIntent for payment {paymentId}: {message}',
-                        [
-                            'paymentId' => $paymentId,
-                            'message' => $e->getMessage(),
-                        ]
+                        'Unable to cancel expired Stripe PaymentIntent for payment {paymentId}.',
+                        ['paymentId' => $paymentId]
                     );
                 }
 

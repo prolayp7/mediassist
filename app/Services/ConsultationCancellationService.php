@@ -229,15 +229,12 @@ class ConsultationCancellationService
                 } else {
                     $counts['pending']++;
                 }
-            } catch (Throwable $e) {
+            } catch (Throwable) {
                 $counts['failed']++;
                 log_message(
                     'error',
-                    'Unable to retry Stripe refund for payment {paymentId}: {message}',
-                    [
-                        'paymentId' => $row['id'],
-                        'message' => $e->getMessage(),
-                    ]
+                    'Unable to retry Stripe refund for payment {paymentId}.',
+                    ['paymentId' => $row['id']]
                 );
             }
         }
@@ -357,14 +354,11 @@ class ConsultationCancellationService
                         'The refund is being processed by Stripe.',
                 },
             ];
-        } catch (Throwable $e) {
+        } catch (Throwable) {
             log_message(
                 'error',
-                'Stripe refund remains pending for payment {paymentId}: {message}',
-                [
-                    'paymentId' => $paymentId,
-                    'message' => $e->getMessage(),
-                ]
+                'Stripe refund remains pending for payment {paymentId}.',
+                ['paymentId' => $paymentId]
             );
 
             return [

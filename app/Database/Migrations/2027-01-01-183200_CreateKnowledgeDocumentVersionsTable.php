@@ -153,15 +153,14 @@ class CreateKnowledgeDocumentVersionsTable extends Migration
         )->getResultArray();
 
         if ($foreignKeys === []) {
-            $this->forge->addForeignKey(
-                'current_version_id',
-                'knowledge_document_versions',
-                'id',
-                'SET NULL',
-                'RESTRICT',
-                'fk_knowledge_documents_current_version'
-            );
-            $this->forge->processIndexes('knowledge_documents');
+            $this->db->query("
+                ALTER TABLE knowledge_documents
+                ADD CONSTRAINT fk_knowledge_documents_current_version
+                FOREIGN KEY (current_version_id)
+                REFERENCES knowledge_document_versions (id)
+                ON UPDATE SET NULL
+                ON DELETE RESTRICT
+            ");
         }
     }
 

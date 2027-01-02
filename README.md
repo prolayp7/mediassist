@@ -6,7 +6,7 @@ MediAssist is a healthcare consultation platform designed to connect patients wi
 
 The system is split into three independently maintained services:
 
-- **MediAssist:** Core healthcare application built with CodeIgniter 4.
+- **MediAssist:** Core healthcare application built with CodeIgniter v4.7.7.
 - **MediAssist MCP:** Python MCP server that exposes selected MediAssist APIs
   to MCP-compatible AI clients.
 - **MediAssist AI:** Dedicated Python/FastAPI RAG document-processing and
@@ -60,7 +60,7 @@ The platform is divided into three repositories.
 
 | Repository | Technology | Responsibility |
 |---|---|---|
-| `mediassist` | CodeIgniter 4, PHP, MySQL | Core healthcare application, API, authorization, payments, knowledge metadata and operation lifecycle |
+| `mediassist` | CodeIgniter v4.7.7, PHP, MySQL | Core healthcare application, API, authorization, payments, knowledge metadata and operation lifecycle |
 | `mediassist-mcp` | Python, FastAPI, MCP SDK | MCP transport, tools, user-token verification, API client, rate limits and tool audit |
 | `mediassist-ai` | Python, FastAPI | Authorized document processing, embeddings and Qdrant indexing |
 
@@ -68,7 +68,7 @@ The platform is divided into three repositories.
 
 Technology stack:
 
-- PHP 8.2+ (see `composer.json`), CodeIgniter 4 and Composer
+- PHP 8.2+ (see `composer.json`), CodeIgniter v4.7.7 and Composer
 - MySQL with the MySQLi driver
 - Bootstrap, JavaScript and AJAX for the application UI
 - PHPUnit for automated tests
@@ -1098,7 +1098,7 @@ details solely from commit titles.
 
 ## 12. Coding Standards and Contribution Workflow
 
-- Follow CodeIgniter 4 conventions and the CodeIgniter coding standard
+- Follow CodeIgniter v4.7.7 conventions and the CodeIgniter coding standard
   dependency already declared in `composer.json`. Use PHP namespaces,
   `PascalCase` classes, `camelCase` methods, and typed arguments/returns where
   practical.
