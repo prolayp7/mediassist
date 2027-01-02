@@ -31,5 +31,9 @@ interface AgentToolInterface
      * @param array<string, mixed> $arguments
      * @return array<string, mixed>
      */
-    public function execute(int $authenticatedUserId, array $arguments): array;
+    public function execute(
+        int $authenticatedUserId,
+        array $arguments,
+        AgentExecutionDeadline $deadline
+    ): array;
 }

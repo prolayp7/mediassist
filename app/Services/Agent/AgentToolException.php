@@ -4,7 +4,7 @@ namespace App\Services\Agent;
 
 use RuntimeException;
 
-final class AgentToolException extends RuntimeException
+class AgentToolException extends RuntimeException
 {
     public const UNKNOWN_TOOL = 'unknown_tool';
     public const DISABLED_TOOL = 'disabled_tool';
@@ -14,6 +14,7 @@ final class AgentToolException extends RuntimeException
     public const INVALID_RESULT = 'invalid_result';
     public const EXECUTION_LIMIT = 'execution_limit';
     public const TOOL_TIMEOUT = 'tool_timeout';
+    public const TIMEOUT_UNAVAILABLE = 'timeout_unavailable';
     public const AUDIT_FAILURE = 'audit_failure';
 
     private const SAFE_MESSAGES = [
@@ -25,6 +26,7 @@ final class AgentToolException extends RuntimeException
         self::INVALID_RESULT => 'The operation returned an invalid result.',
         self::EXECUTION_LIMIT => 'The tool execution limit was reached.',
         self::TOOL_TIMEOUT => 'The operation exceeded its execution limit.',
+        self::TIMEOUT_UNAVAILABLE => 'The operation could not run with a safe timeout.',
         self::AUDIT_FAILURE => 'The operation could not be safely recorded.',
     ];
 

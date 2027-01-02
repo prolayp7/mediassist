@@ -12,6 +12,7 @@ final class AgentOrchestrationException extends RuntimeException
     public const EXECUTION_LIMIT = 'execution_limit';
     public const PROVIDER_FAILURE = 'provider_failure';
     public const TOOL_FAILURE = 'tool_failure';
+    public const TOOL_TIMEOUT = 'tool_timeout';
     public const INVALID_OUTPUT = 'invalid_output';
     public const INVALID_REQUEST = 'invalid_request';
 
@@ -22,6 +23,7 @@ final class AgentOrchestrationException extends RuntimeException
         self::EXECUTION_LIMIT => 'The assistant execution limit was reached.',
         self::PROVIDER_FAILURE => 'The assistant could not complete the request.',
         self::TOOL_FAILURE => 'The assistant could not complete the requested operation.',
+        self::TOOL_TIMEOUT => 'The assistant operation exceeded its execution limit.',
         self::INVALID_OUTPUT => 'The assistant could not produce a safe response.',
         self::INVALID_REQUEST => 'The assistant request is invalid.',
     ];

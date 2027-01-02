@@ -4,6 +4,7 @@ namespace App\Services\Agent\Tools;
 
 use App\Models\DoctorProfileModel;
 use App\Services\Agent\{AgentToolException,AgentToolInterface};
+use App\Services\Agent\AgentExecutionDeadline;
 use App\Services\AvailabilitySlotService;
 use DateTimeImmutable;
 use Throwable;
@@ -127,8 +128,13 @@ final class ListAvailableSlotsTool implements AgentToolInterface
         ];
     }
 
-    public function execute(int $authenticatedUserId, array $arguments): array
+    public function execute(
+        int $authenticatedUserId,
+        array $arguments,
+        AgentExecutionDeadline $deadline
+    ): array
     {
+        $deadline->assertActive();
         $doctorId = $arguments['doctor_profile_id'];
         $date = $arguments['date'];
         $limit = $arguments['max_results'] ?? 10;
@@ -143,12 +149,14 @@ final class ListAvailableSlotsTool implements AgentToolInterface
 
         try {
             $doctor = $this->doctorProfileModel->findPublicProfile($doctorId);
+            $deadline->assertActive();
             if ($doctor === null) {
                 throw new AgentToolException(AgentToolException::TOOL_FAILURE);
             }
             $availability = $this->availabilitySlotService->getAvailableSlots(
                 $doctorId,
-                $date
+                $date,
+                deadline: $deadline
             );
         } catch (AgentToolException $exception) {
             throw $exception;

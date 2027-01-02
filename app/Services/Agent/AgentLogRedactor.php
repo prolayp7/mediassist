@@ -78,6 +78,7 @@ class AgentLogRedactor
             'total_tool_calls',
             'tool_timeout',
             'run_timeout',
+            'production_tools_disabled',
         ],
     ];
 

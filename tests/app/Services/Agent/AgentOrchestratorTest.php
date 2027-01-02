@@ -2,20 +2,8 @@
 
 namespace Tests\App\Services\Agent;
 
-use App\Services\Agent\AgentContinuationState;
-use App\Services\Agent\AgentOrchestrationException;
-use App\Services\Agent\AgentOrchestrator;
-use App\Services\Agent\AgentProviderInterface;
-use App\Services\Agent\AgentSecurityLogger;
-use App\Services\Agent\AgentToolArgumentValidator;
-use App\Services\Agent\AgentToolExecutor;
-use App\Services\Agent\AgentToolInterface;
-use App\Services\Agent\AgentToolRegistry;
-use App\Services\Agent\AgentToolResultValidator;
-use App\Services\Agent\EmergencyHandler;
-use App\Services\Agent\OutputGuardrails;
-use App\Services\AuditLogService;
-use App\Services\AuthorizationService;
+use App\Services\Agent\{AgentContinuationState,AgentOrchestrationException,AgentOrchestrator,AgentExecutionDeadline,AgentProviderInterface,AgentSecurityLogger,AgentToolArgumentValidator,AgentToolExecutor,AgentToolInterface,AgentToolRegistry,AgentToolResultValidator,EmergencyHandler,OutputGuardrails};
+use App\Services\{AuditLogService,AuthorizationService};
 use CodeIgniter\HTTP\RequestInterface;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\AgentOrchestration as AgentOrchestrationConfig;
@@ -38,6 +26,11 @@ final class AgentOrchestratorTest extends CIUnitTestCase
         );
         $this->assertSame(1, $result['model_request_count']);
         $this->assertSame(0, $result['tool_call_count']);
+        $this->assertSame(0, $provider->requests[0]['max_retries']);
+        $this->assertLessThanOrEqual(
+            12,
+            $provider->requests[0]['timeout_seconds']
+        );
     }
 
     public function testOneToolCallContinuesWithMatchingSafeResponse(): void
@@ -250,6 +243,42 @@ final class AgentOrchestratorTest extends CIUnitTestCase
             $failedException->getMessage()
         );
         $this->assertCount(1, $failedProvider->requests);
+    }
+
+    public function testToolDeadlineReturnsTimeoutAndStopsTheRun(): void
+    {
+        $now = 0.0;
+        $tool = new OrchestratorTestTool(
+            onExecute: static function () use (&$now): void {
+                $now += 5.1;
+            }
+        );
+        $provider = new ScriptedAgentProvider([
+            $this->toolResponse([$this->call('call-timeout')]),
+            $this->textResponse('Must not claim success.'),
+        ]);
+
+        $exception = null;
+        try {
+            $this->orchestrator(
+                $provider,
+                [$tool],
+                clock: static function () use (&$now): float {
+                    return $now;
+                }
+            )->run($this->authenticatedRequest(), 'Check my consultation.');
+        } catch (AgentOrchestrationException $caught) {
+            $exception = $caught;
+        }
+
+        $this->assertSame(5.1, $now);
+        $this->assertInstanceOf(AgentOrchestrationException::class, $exception);
+        $this->assertSame(
+            AgentOrchestrationException::TOOL_TIMEOUT,
+            $exception->category()
+        );
+        $this->assertCount(1, $provider->requests);
+        $this->assertSame(1, $tool->executionCount);
     }
 
     public function testExternalProcessingRequiresExplicitApproval(): void
@@ -515,7 +544,11 @@ final class OrchestratorTestTool implements AgentToolInterface
         ];
     }
 
-    public function execute(int $authenticatedUserId, array $arguments): array
+    public function execute(
+        int $authenticatedUserId,
+        array $arguments,
+        AgentExecutionDeadline $deadline
+    ): array
     {
         $this->executionCount++;
         if ($this->order !== null) {

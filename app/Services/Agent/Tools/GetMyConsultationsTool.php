@@ -4,6 +4,7 @@ namespace App\Services\Agent\Tools;
 
 use App\Models\AppointmentModel;
 use App\Services\Agent\{AgentToolException,AgentToolInterface,ConsultationSummaryMapper};
+use App\Services\Agent\AgentExecutionDeadline;
 use App\Services\AppointmentService;
 use Throwable;
 
@@ -83,14 +84,21 @@ final class GetMyConsultationsTool implements AgentToolInterface
         ];
     }
 
-    public function execute(int $authenticatedUserId, array $arguments): array
+    public function execute(
+        int $authenticatedUserId,
+        array $arguments,
+        AgentExecutionDeadline $deadline
+    ): array
     {
         try {
             $appointments = $this->appointmentService->getPatientAppointments(
                 $authenticatedUserId,
                 $arguments['status'] ?? null,
-                20
+                20,
+                deadline: $deadline
             );
+        } catch (AgentToolException $exception) {
+            throw $exception;
         } catch (Throwable) {
             throw new AgentToolException(AgentToolException::TOOL_FAILURE);
         }

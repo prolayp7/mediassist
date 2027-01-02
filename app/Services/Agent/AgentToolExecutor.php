@@ -19,7 +19,8 @@ final class AgentToolExecutor
         private readonly AgentToolArgumentValidator $argumentValidator = new AgentToolArgumentValidator(),
         private readonly AgentToolResultValidator $resultValidator = new AgentToolResultValidator(),
         ?callable $clock = null,
-        ?AgentOrchestrationConfig $config = null
+        ?AgentOrchestrationConfig $config = null,
+        private readonly ?AgentDatabaseDeadlineScope $databaseDeadlineScope = null
     ) {
         $this->config = $config ?? new AgentOrchestrationConfig();
         $this->config->validate();
@@ -48,6 +49,11 @@ final class AgentToolExecutor
             throw new AgentToolException(
                 AgentToolException::INVALID_ARGUMENTS
             );
+        }
+
+        if (! $this->config->toolExecutionEnabled) {
+            $this->recordLimit('production_tools_disabled');
+            throw new AgentToolException(AgentToolException::DISABLED_TOOL);
         }
 
         if (
@@ -111,8 +117,6 @@ final class AgentToolExecutor
                 $call['arguments'],
                 $tool->argumentSchema()
             );
-            $this->authorize($authenticatedUserId, $tool);
-
             $seenIds[$call['id']] = true;
             $validatedCalls[] = [
                 'id' => $call['id'],
@@ -123,20 +127,70 @@ final class AgentToolExecutor
 
         $responses = [];
         foreach ($validatedCalls as $validatedCall) {
-            $remaining = $runDeadline - ($this->clock)();
-            if ($remaining < $this->config->maxToolExecutionSeconds) {
-                $this->recordLimit('run_timeout');
-                throw new AgentToolException(
-                    AgentToolException::EXECUTION_LIMIT
-                );
-            }
-
+            $deadline = AgentExecutionDeadline::forTool(
+                $runDeadline,
+                $this->config->maxToolExecutionSeconds,
+                $this->clock
+            );
             $startedAt = ($this->clock)();
             try {
-                $result = $validatedCall['tool']->execute(
+                $operation = function () use (
                     $authenticatedUserId,
-                    $validatedCall['arguments']
-                );
+                    $validatedCall,
+                    $deadline,
+                    $startedAt
+                ): array {
+                    $this->authorize(
+                        $authenticatedUserId,
+                        $validatedCall['tool'],
+                        $deadline
+                    );
+                    $result = $validatedCall['tool']->execute(
+                        $authenticatedUserId,
+                        $validatedCall['arguments'],
+                        $deadline
+                    );
+                    $deadline->assertActive();
+
+                    $safeResult = $this->resultValidator->validate(
+                        $result,
+                        $validatedCall['tool']->resultSchema()
+                    );
+                    $deadline->assertActive();
+                    $durationMs = max(
+                        0,
+                        (int) ((($this->clock)() - $startedAt) * 1000)
+                    );
+
+                    try {
+                        $this->auditLogService->record(
+                            $authenticatedUserId,
+                            'agent.tool.executed',
+                            'agent_tool',
+                            null,
+                            metadata: [
+                                'tool_name' => $validatedCall['tool']->name(),
+                                'outcome' => 'completed',
+                                'duration_ms' => $durationMs,
+                            ]
+                        );
+                    } catch (AgentToolException $exception) {
+                        throw $exception;
+                    } catch (Throwable) {
+                        throw new AgentToolException(
+                            AgentToolException::AUDIT_FAILURE
+                        );
+                    }
+                    $deadline->assertActive();
+
+                    return $safeResult;
+                };
+                $safeResult = $this->databaseDeadlineScope === null
+                    ? $operation()
+                    : $this->databaseDeadlineScope->run(
+                        $deadline,
+                        $operation
+                    );
             } catch (AgentToolException $exception) {
                 $this->recordToolFailure(
                     $validatedCall['tool']->name(),
@@ -158,8 +212,7 @@ final class AgentToolExecutor
                 (int) ((($this->clock)() - $startedAt) * 1000)
             );
             if (
-                $durationMs > $this->config->maxToolExecutionSeconds * 1000
-                || ($this->clock)() > $runDeadline
+                $deadline->isExceeded()
             ) {
                 $this->recordLimit('tool_timeout');
                 $this->recordToolFailure(
@@ -169,42 +222,6 @@ final class AgentToolExecutor
                 );
                 throw new AgentToolException(
                     AgentToolException::TOOL_TIMEOUT
-                );
-            }
-
-            try {
-                $safeResult = $this->resultValidator->validate(
-                    $result,
-                    $validatedCall['tool']->resultSchema()
-                );
-            } catch (AgentToolException $exception) {
-                $this->recordToolFailure(
-                    $validatedCall['tool']->name(),
-                    $exception->category(),
-                    $durationMs
-                );
-                throw $exception;
-            }
-            try {
-                $this->auditLogService->record(
-                    $authenticatedUserId,
-                    'agent.tool.executed',
-                    'agent_tool',
-                    null,
-                    metadata: [
-                        'tool_name' => $validatedCall['tool']->name(),
-                        'outcome' => 'completed',
-                        'duration_ms' => $durationMs,
-                    ]
-                );
-            } catch (Throwable) {
-                $this->recordToolFailure(
-                    $validatedCall['tool']->name(),
-                    AgentToolException::AUDIT_FAILURE,
-                    $durationMs
-                );
-                throw new AgentToolException(
-                    AgentToolException::AUDIT_FAILURE
                 );
             }
 
@@ -229,14 +246,17 @@ final class AgentToolExecutor
 
     private function authorize(
         int $authenticatedUserId,
-        AgentToolInterface $tool
+        AgentToolInterface $tool,
+        AgentExecutionDeadline $deadline
     ): void {
         try {
+            $deadline->assertActive();
             $hasRole = false;
             foreach ($tool->allowedRoles() as $role) {
                 if ($this->authorizationService->hasRole(
                     $authenticatedUserId,
-                    $role
+                    $role,
+                    $deadline
                 )) {
                     $hasRole = true;
                     break;
@@ -247,7 +267,8 @@ final class AgentToolExecutor
                 ! $hasRole
                 || ! $this->authorizationService->hasPermission(
                     $authenticatedUserId,
-                    $tool->requiredPermission()
+                    $tool->requiredPermission(),
+                    $deadline
                 )
             ) {
                 $this->recordToolFailure(
@@ -258,6 +279,7 @@ final class AgentToolExecutor
                     AgentToolException::AUTHORIZATION_DENIED
                 );
             }
+            $deadline->assertActive();
         } catch (AgentToolException $exception) {
             throw $exception;
         } catch (Throwable) {

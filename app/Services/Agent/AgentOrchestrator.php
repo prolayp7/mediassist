@@ -30,7 +30,8 @@ PROMPT;
         private readonly OutputGuardrails $outputGuardrails,
         private readonly AgentSecurityLogger $logger,
         private readonly AgentProviderResponseValidator $responseValidator = new AgentProviderResponseValidator(),
-        ?callable $clock = null
+        ?callable $clock = null,
+        private readonly ?AgentDatabaseDeadlineScope $databaseDeadlineScope = null
     ) {
         $this->config->validate();
         $this->clock = $clock === null
@@ -57,7 +58,20 @@ PROMPT;
         $toolCallCount = 0;
 
         try {
-            $userId = $this->authenticatedPatientId($request);
+            $runExecutionDeadline = AgentExecutionDeadline::forRun(
+                $deadline,
+                $this->clock
+            );
+            $identityCheck = fn (): int => $this->authenticatedPatientId(
+                $request,
+                $runExecutionDeadline
+            );
+            $userId = $this->databaseDeadlineScope === null
+                ? $identityCheck()
+                : $this->databaseDeadlineScope->run(
+                    $runExecutionDeadline,
+                    $identityCheck
+                );
             $this->validateMessage($message);
 
             $emergency = $this->emergencyHandler->handle($message);
@@ -201,9 +215,16 @@ PROMPT;
                         $priorToolCallCount,
                         $deadline
                     );
-                } catch (AgentToolException) {
+                } catch (AgentToolException $exception) {
+                    $category = match ($exception->category()) {
+                        AgentToolException::TOOL_TIMEOUT =>
+                            AgentOrchestrationException::TOOL_TIMEOUT,
+                        AgentToolException::EXECUTION_LIMIT =>
+                            AgentOrchestrationException::EXECUTION_LIMIT,
+                        default => AgentOrchestrationException::TOOL_FAILURE,
+                    };
                     throw new AgentOrchestrationException(
-                        AgentOrchestrationException::TOOL_FAILURE
+                        $category
                     );
                 }
 
@@ -217,6 +238,18 @@ PROMPT;
                 $startedAt
             );
             throw $exception;
+        } catch (AgentToolException $exception) {
+            $category = $exception->category()
+                === AgentToolException::TOOL_TIMEOUT
+                ? AgentOrchestrationException::TOOL_TIMEOUT
+                : AgentOrchestrationException::AUTHORIZATION_DENIED;
+            $this->recordFailure(
+                $category,
+                $modelRequestCount,
+                $toolCallCount,
+                $startedAt
+            );
+            throw new AgentOrchestrationException($category);
         } catch (Throwable) {
             $this->recordFailure(
                 AgentOrchestrationException::PROVIDER_FAILURE,
@@ -230,7 +263,10 @@ PROMPT;
         }
     }
 
-    private function authenticatedPatientId(RequestInterface $request): int
+    private function authenticatedPatientId(
+        RequestInterface $request,
+        AgentExecutionDeadline $deadline
+    ): int
     {
         $userId = $request->getServer('AUTHENTICATED_USER_ID');
         if (! is_int($userId) || $userId <= 0) {
@@ -241,10 +277,15 @@ PROMPT;
 
         try {
             if (
-                ! $this->authorizationService->hasRole($userId, 'patient')
+                ! $this->authorizationService->hasRole(
+                    $userId,
+                    'patient',
+                    $deadline
+                )
                 || ! $this->authorizationService->hasPermission(
                     $userId,
-                    'appointments.view'
+                    'appointments.view',
+                    $deadline
                 )
             ) {
                 throw new AgentOrchestrationException(
@@ -253,6 +294,14 @@ PROMPT;
             }
         } catch (AgentOrchestrationException $exception) {
             throw $exception;
+        } catch (AgentToolException $exception) {
+            if ($exception->category() === AgentToolException::TOOL_TIMEOUT) {
+                throw $exception;
+            }
+
+            throw new AgentOrchestrationException(
+                AgentOrchestrationException::AUTHORIZATION_DENIED
+            );
         } catch (Throwable) {
             throw new AgentOrchestrationException(
                 AgentOrchestrationException::AUTHORIZATION_DENIED

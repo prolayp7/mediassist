@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\{DoctorAvailabilitySettingModel,DoctorWeeklyAvailabilityModel,DoctorAvailabilityExceptionModel,AppointmentModel};
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
+use App\Services\Agent\AgentExecutionDeadline;
 
 use DateTimeImmutable;
 use DateTimeInterface;
@@ -627,8 +628,10 @@ class AvailabilitySlotService
         int $doctorProfileId,
         string $date,
         DateTimeZone $timezone,
-        int $bufferMinutes
+        int $bufferMinutes,
+        ?AgentExecutionDeadline $deadline = null
     ): array {
+        $deadline?->assertActive();
         if ($doctorProfileId <= 0) {
             throw new InvalidArgumentException(
                 'Invalid doctor profile ID.'
@@ -665,12 +668,15 @@ class AvailabilitySlotService
             "+{$bufferMinutes} minutes"
         );
 
-        return $this->appointmentModel
+        $appointments = $this->appointmentModel
             ->findDoctorOverlappingAppointments(
                 $doctorProfileId,
                 $queryStart->format('Y-m-d H:i:s'),
                 $queryEnd->format('Y-m-d H:i:s')
             );
+        $deadline?->assertActive();
+
+        return $appointments;
     }
 
 
@@ -772,8 +778,10 @@ class AvailabilitySlotService
             $doctorProfileId,
             $date,
             $timezone,
-            $bufferMinutes
+            $bufferMinutes,
+            $deadline
         );
+        $deadline?->assertActive();
 
         return !$this->hasAppointmentConflict(
             $candidateStartUtc,
@@ -792,8 +800,10 @@ class AvailabilitySlotService
     public function getAvailableSlots(
         int $doctorProfileId,
         string $date,
-        ?DateTimeImmutable $nowUtc = null
+        ?DateTimeImmutable $nowUtc = null,
+        ?AgentExecutionDeadline $deadline = null
     ): array {
+        $deadline?->assertActive();
         if ($doctorProfileId <= 0) {
             throw new InvalidArgumentException(
                 'Invalid doctor profile ID.'
@@ -803,6 +813,7 @@ class AvailabilitySlotService
         // 1. Retrieve doctor availability settings.
         $settings = $this->settingModel
             ->findByDoctorProfileId($doctorProfileId);
+        $deadline?->assertActive();
 
         if ($settings === null) {
             throw new DomainException(
@@ -876,6 +887,7 @@ class AvailabilitySlotService
                 $dayOfWeek,
                 $date
             );
+        $deadline?->assertActive();
 
         // 5. Retrieve exceptions for this date.
         $exceptions = $this->exceptionModel
@@ -883,6 +895,7 @@ class AvailabilitySlotService
                 $doctorProfileId,
                 $date
             );
+        $deadline?->assertActive();
 
         // 6. Resolve the effective local working intervals.
         $intervals = $this->resolveEffectiveIntervals(

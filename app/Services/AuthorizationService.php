@@ -4,6 +4,9 @@ namespace App\Services;
 
 use App\Models\{PermissionModel,RoleModel};
 use App\Exceptions\AuthorizationException;
+use App\Services\Agent\AgentExecutionDeadline;
+use CodeIgniter\Database\BaseConnection;
+use Config\Database;
 use InvalidArgumentException;
 
 class AuthorizationService
@@ -15,20 +18,28 @@ class AuthorizationService
 
     public function __construct(
         ?RoleModel $roleModel = null,
-        ?PermissionModel $permissionModel = null
+        ?PermissionModel $permissionModel = null,
+        ?BaseConnection $db = null
     ) {
-        $this->roleModel = $roleModel ?? new RoleModel();
-        $this->permissionModel = $permissionModel ?? new PermissionModel();
+        $db ??= Database::connect();
+        $this->roleModel = $roleModel ?? new RoleModel($db);
+        $this->permissionModel = $permissionModel
+            ?? new PermissionModel($db);
     }
 
     /**
      * Retrieve all roles assigned to a user.
      */
-    public function getUserRoles(int $userId): array
+    public function getUserRoles(
+        int $userId,
+        ?AgentExecutionDeadline $deadline = null
+    ): array
     {
+        $deadline?->assertActive();
         validateUserId($userId);
 
         $roles = $this->roleModel->getUserRoles($userId);
+        $deadline?->assertActive();
 
         return array_values(array_unique(
             array_filter(
@@ -41,12 +52,17 @@ class AuthorizationService
     /**
      * Retrieve all permissions assigned to a user.
      */
-    public function getUserPermissions(int $userId): array
+    public function getUserPermissions(
+        int $userId,
+        ?AgentExecutionDeadline $deadline = null
+    ): array
     {
+        $deadline?->assertActive();
         validateUserId($userId);
 
         $permissions = $this->permissionModel
             ->getUserPermissions($userId);
+        $deadline?->assertActive();
 
         return array_values(array_unique(
             array_filter(
@@ -59,15 +75,20 @@ class AuthorizationService
     /**
      * Check whether a user has a specific role.
      */
-    public function hasRole(int $userId, string $role): bool
+    public function hasRole(
+        int $userId,
+        string $role,
+        ?AgentExecutionDeadline $deadline = null
+    ): bool
     {
+        $deadline?->assertActive();
         if (trim($role) === '') {
             return false;
         }
 
         return in_array(
             $role,
-            $this->getUserRoles($userId),
+            $this->getUserRoles($userId, $deadline),
             true
         );
     }
@@ -148,13 +169,15 @@ class AuthorizationService
      */
     public function hasPermission(
         int $userId,
-        string $permission
+        string $permission,
+        ?AgentExecutionDeadline $deadline = null
     ): bool {
+        $deadline?->assertActive();
         if (trim($permission) === '') {
             return false;
         }
 
-        $roles = $this->getUserRoles($userId);
+        $roles = $this->getUserRoles($userId, $deadline);
 
         if (in_array(self::SUPER_ADMIN_ROLE, $roles, true)) {
             return true;
@@ -162,7 +185,7 @@ class AuthorizationService
 
         return in_array(
             $permission,
-            $this->getUserPermissions($userId),
+            $this->getUserPermissions($userId, $deadline),
             true
         );
     }

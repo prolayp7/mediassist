@@ -5,6 +5,7 @@ namespace Config;
 use App\Services\DelegatedInternalTokenService;
 use App\Services\KnowledgeIndexingExecutionClient;
 use App\Services\Agent\AgentOrchestrator;
+use App\Services\Agent\AgentDatabaseDeadlineScope;
 use App\Services\Agent\AgentSecurityLogger;
 use App\Services\Agent\AgentToolExecutor;
 use App\Services\Agent\AgentToolRegistry;
@@ -19,6 +20,7 @@ use App\Services\AuthorizationService;
 use App\Services\AvailabilitySlotService;
 use App\Models\DoctorProfileModel;
 use App\Services\Agent\AgentProviderFactory;
+use App\Database\AgentMySQLi\Connection as AgentMySQLiConnection;
 use CodeIgniter\Config\BaseService;
 use Config\AgentOrchestration as AgentOrchestrationConfig;
 
@@ -37,6 +39,37 @@ use Config\AgentOrchestration as AgentOrchestrationConfig;
  */
 class Services extends BaseService
 {
+    public static function agentDatabaseConnection(
+        bool $getShared = true
+    ): AgentMySQLiConnection {
+        if ($getShared) {
+            return static::getSharedInstance('agentDatabaseConnection');
+        }
+
+        $databaseConfig = config(Database::class);
+        $group = $databaseConfig->defaultGroup;
+        $parameters = $databaseConfig->{$group};
+        if (
+            ! is_array($parameters)
+            || ($parameters['DBDriver'] ?? null) !== 'MySQLi'
+        ) {
+            throw new \LogicException(
+                'Agent tools require the configured MySQLi database driver.'
+            );
+        }
+
+        $parameters['DBDriver'] = 'App\\Database\\AgentMySQLi';
+        $parameters['pConnect'] = false;
+        $connection = \Config\Database::connect($parameters, false);
+        if (! $connection instanceof AgentMySQLiConnection) {
+            throw new \LogicException(
+                'Agent tools require a deadline-aware database connection.'
+            );
+        }
+
+        return $connection;
+    }
+
     public static function agentProviderFactory(
         bool $getShared = true
     ): AgentProviderFactory {
@@ -54,12 +87,22 @@ class Services extends BaseService
             return static::getSharedInstance('agentToolRegistry');
         }
 
-        $appointmentService = new AppointmentService();
+        $config = new AgentOrchestrationConfig();
+        if (! $config->toolExecutionEnabled) {
+            return new AgentToolRegistry([]);
+        }
+
+        $db = static::agentDatabaseConnection();
+        $authorizationService = new AuthorizationService(db: $db);
+        $appointmentService = new AppointmentService(
+            db: $db,
+            authorizationService: $authorizationService
+        );
 
         return new AgentToolRegistry([
             new ListAvailableSlotsTool(
-                new AvailabilitySlotService(),
-                new DoctorProfileModel()
+                new AvailabilitySlotService($db),
+                new DoctorProfileModel($db)
             ),
             new GetMyConsultationsTool($appointmentService),
             new GetConsultationStatusTool($appointmentService),
@@ -73,12 +116,16 @@ class Services extends BaseService
             return static::getSharedInstance('agentToolExecutor');
         }
 
+        $db = static::agentDatabaseConnection();
+        $logger = new AgentSecurityLogger();
+
         return new AgentToolExecutor(
             static::agentToolRegistry(),
-            new AuthorizationService(),
-            new AuditLogService(),
-            new AgentSecurityLogger(),
-            config: new AgentOrchestrationConfig()
+            new AuthorizationService(db: $db),
+            new AuditLogService(db: $db),
+            $logger,
+            config: new AgentOrchestrationConfig(),
+            databaseDeadlineScope: new AgentDatabaseDeadlineScope($db)
         );
     }
 
@@ -91,23 +138,29 @@ class Services extends BaseService
 
         $logger = new AgentSecurityLogger();
         $config = new AgentOrchestrationConfig();
+        $db = static::agentDatabaseConnection();
+        $authorizationService = new AuthorizationService(db: $db);
+        $registry = static::agentToolRegistry();
+        $deadlineScope = new AgentDatabaseDeadlineScope($db);
         $toolExecutor = new AgentToolExecutor(
-            static::agentToolRegistry(),
-            new AuthorizationService(),
-            new AuditLogService(),
+            $registry,
+            $authorizationService,
+            new AuditLogService(db: $db),
             $logger,
-            config: $config
+            config: $config,
+            databaseDeadlineScope: $deadlineScope
         );
 
         return new AgentOrchestrator(
             static::agentProviderFactory()->create(),
-            static::agentToolRegistry(),
+            $registry,
             $toolExecutor,
-            new AuthorizationService(),
+            $authorizationService,
             $config,
             new EmergencyHandler(null, $logger),
             new OutputGuardrails(null, $logger),
-            $logger
+            $logger,
+            databaseDeadlineScope: $deadlineScope
         );
     }
 

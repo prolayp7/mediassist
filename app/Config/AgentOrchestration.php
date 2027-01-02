@@ -8,6 +8,7 @@ use LogicException;
 class AgentOrchestration extends BaseConfig
 {
     public bool $externalProcessingApproved = false;
+    public bool $toolExecutionEnabled = ENVIRONMENT !== 'production';
     public int $maxModelRequests = 6;
     public int $maxToolCallsPerResponse = 3;
     public int $maxToolCallsPerRun = 8;

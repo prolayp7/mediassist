@@ -4,6 +4,7 @@ namespace Tests\App\Services\Agent;
 
 use App\Services\Agent\AgentSecurityLogger;
 use App\Services\Agent\AgentToolArgumentValidator;
+use App\Services\Agent\AgentExecutionDeadline;
 use App\Services\Agent\AgentToolException;
 use App\Services\Agent\AgentToolExecutor;
 use App\Services\Agent\AgentToolInterface;
@@ -17,6 +18,7 @@ use App\Services\AppointmentService;
 use App\Services\AvailabilitySlotService;
 use App\Services\AuthorizationService;
 use CodeIgniter\Test\CIUnitTestCase;
+use Config\AgentOrchestration as AgentOrchestrationConfig;
 use Psr\Log\LoggerInterface;
 
 final class AgentToolExecutionTest extends CIUnitTestCase
@@ -77,6 +79,36 @@ final class AgentToolExecutionTest extends CIUnitTestCase
             $this->assertSame($case['category'], $exception->category());
             $this->assertSame(0, $tool->executionCount);
         }
+    }
+
+    public function testDisabledToolExecutionFailsClosedBeforeDispatch(): void
+    {
+        $tool = new RecordingAgentTool();
+        $config = new AgentOrchestrationConfig();
+        $config->toolExecutionEnabled = false;
+        $executor = $this->executor(
+            new AgentToolRegistry([$tool]),
+            config: $config
+        );
+
+        $exception = $this->toolException(
+            fn () => $executor->executeBatch(
+                7,
+                [[
+                    'id' => 'call-1',
+                    'name' => 'sample_read',
+                    'arguments' => ['value' => 'safe'],
+                ]],
+                0,
+                30.0
+            )
+        );
+
+        $this->assertSame(
+            AgentToolException::DISABLED_TOOL,
+            $exception->category()
+        );
+        $this->assertSame(0, $tool->executionCount);
     }
 
     public function testInvalidMissingAndUnknownArgumentsAreRejected(): void
@@ -140,11 +172,19 @@ final class AgentToolExecutionTest extends CIUnitTestCase
         $authorization = $this->createMock(AuthorizationService::class);
         $authorization->expects($this->once())
             ->method('hasRole')
-            ->with(7, 'patient')
+            ->with(
+                7,
+                'patient',
+                $this->isInstanceOf(AgentExecutionDeadline::class)
+            )
             ->willReturn(true);
         $authorization->expects($this->once())
             ->method('hasPermission')
-            ->with(7, 'appointments.view')
+            ->with(
+                7,
+                'appointments.view',
+                $this->isInstanceOf(AgentExecutionDeadline::class)
+            )
             ->willReturn(false);
         $executor = $this->executor(
             new AgentToolRegistry([$tool]),
@@ -237,6 +277,44 @@ final class AgentToolExecutionTest extends CIUnitTestCase
         );
     }
 
+    public function testSequentialToolsRetainTheSameAbsoluteRunDeadline(): void
+    {
+        $now = 0.0;
+        $first = new RecordingAgentTool(
+            onExecute: static function () use (&$now): void {
+                $now = 4.0;
+            }
+        );
+        $second = new RecordingAgentTool(toolName: 'other_read');
+        $executor = $this->executor(
+            new AgentToolRegistry([$first, $second]),
+            clock: static function () use (&$now): float {
+                return $now;
+            }
+        );
+
+        $executor->executeBatch(
+            7,
+            [
+                [
+                    'id' => 'call-1',
+                    'name' => 'sample_read',
+                    'arguments' => ['value' => 'first'],
+                ],
+                [
+                    'id' => 'call-2',
+                    'name' => 'other_read',
+                    'arguments' => ['value' => 'second'],
+                ],
+            ],
+            0,
+            7.0
+        );
+
+        $this->assertSame(5.0, $first->deadlines[0]->deadlineAt());
+        $this->assertSame(7.0, $second->deadlines[0]->deadlineAt());
+    }
+
     public function testPerResponseAndTotalCallLimitsFailBeforeExecution(): void
     {
         $tool = new RecordingAgentTool();
@@ -306,12 +384,20 @@ final class AgentToolExecutionTest extends CIUnitTestCase
         $appointmentService = $this->createMock(AppointmentService::class);
         $appointmentService->expects($this->once())
             ->method('getAppointmentById')
-            ->with(41, 7)
+            ->with(
+                41,
+                7,
+                $this->isInstanceOf(AgentExecutionDeadline::class)
+            )
             ->willThrowException(new \DomainException('not owned'));
         $tool = new GetConsultationStatusTool($appointmentService);
 
         $exception = $this->toolException(
-            fn () => $tool->execute(7, ['consultation_id' => 41])
+            fn () => $tool->execute(
+                7,
+                ['consultation_id' => 41],
+                AgentExecutionDeadline::forTool(30, 5, static fn (): float => 0)
+            )
         );
 
         $this->assertSame(
@@ -325,7 +411,13 @@ final class AgentToolExecutionTest extends CIUnitTestCase
         $appointmentService = $this->createMock(AppointmentService::class);
         $appointmentService->expects($this->once())
             ->method('getPatientAppointments')
-            ->with(7, null, 20)
+            ->with(
+                7,
+                null,
+                20,
+                0,
+                $this->isInstanceOf(AgentExecutionDeadline::class)
+            )
             ->willReturn([[
                 'id' => 41,
                 'scheduled_start_at' => '2030-01-02 10:00:00',
@@ -339,7 +431,11 @@ final class AgentToolExecutionTest extends CIUnitTestCase
             ]]);
         $tool = new GetMyConsultationsTool($appointmentService);
 
-        $result = $tool->execute(7, []);
+        $result = $tool->execute(
+            7,
+            [],
+            AgentExecutionDeadline::forTool(30, 5, static fn (): float => 0)
+        );
 
         $this->assertSame(
             [
@@ -374,7 +470,12 @@ final class AgentToolExecutionTest extends CIUnitTestCase
         $exception = $this->toolException(
             fn () => $tool->execute(
                 7,
-                ['doctor_profile_id' => 12, 'date' => '2030-01-02']
+                ['doctor_profile_id' => 12, 'date' => '2030-01-02'],
+                AgentExecutionDeadline::forTool(
+                    30,
+                    5,
+                    static fn (): float => 0
+                )
             )
         );
 
@@ -402,7 +503,8 @@ final class AgentToolExecutionTest extends CIUnitTestCase
         AgentToolRegistry $registry,
         ?AuthorizationService $authorization = null,
         ?AuditLogService $audit = null,
-        ?callable $clock = null
+        ?callable $clock = null,
+        ?AgentOrchestrationConfig $config = null
     ): AgentToolExecutor {
         $clock ??= static fn (): float => 0.0;
         if ($authorization === null) {
@@ -418,7 +520,8 @@ final class AgentToolExecutionTest extends CIUnitTestCase
             new AgentSecurityLogger($this->createStub(LoggerInterface::class)),
             new AgentToolArgumentValidator(),
             new AgentToolResultValidator(),
-            $clock
+            $clock,
+            $config
         );
     }
 
@@ -437,6 +540,7 @@ final class AgentToolExecutionTest extends CIUnitTestCase
 final class RecordingAgentTool implements AgentToolInterface
 {
     public int $executionCount = 0;
+    public array $deadlines = [];
     private ?array $order;
 
     public function __construct(
@@ -500,9 +604,14 @@ final class RecordingAgentTool implements AgentToolInterface
         ];
     }
 
-    public function execute(int $authenticatedUserId, array $arguments): array
+    public function execute(
+        int $authenticatedUserId,
+        array $arguments,
+        AgentExecutionDeadline $deadline
+    ): array
     {
         $this->executionCount++;
+        $this->deadlines[] = $deadline;
         if ($this->order !== null) {
             $this->order[] = $this->toolName;
         }

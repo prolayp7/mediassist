@@ -12,6 +12,7 @@ use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
 use App\Exceptions\IdempotencyConflictException;
+use App\Services\Agent\AgentExecutionDeadline;
 
 class AppointmentService
 {
@@ -675,8 +676,10 @@ class AppointmentService
         int $actorUserId,
         ?string $status = null,
         int $limit = 20,
-        int $offset = 0
+        int $offset = 0,
+        ?AgentExecutionDeadline $deadline = null
     ): array {
+        $deadline?->assertActive();
         if ($actorUserId <= 0) {
             throw new InvalidArgumentException(
                 'A valid authenticated user ID is required.'
@@ -685,7 +688,8 @@ class AppointmentService
 
         if (!$this->authorizationService->hasRole(
             $actorUserId,
-            'patient'
+            'patient',
+            $deadline
         )) {
             throw new DomainException(
                 'Patient access is not authorized.'
@@ -694,6 +698,7 @@ class AppointmentService
 
         $patient = $this->patientProfileModel
             ->findByUserId($actorUserId);
+        $deadline?->assertActive();
 
         if ($patient === null) {
             throw new RuntimeException(
@@ -711,6 +716,7 @@ class AppointmentService
                 $limit,
                 $offset
             );
+        $deadline?->assertActive();
 
         return array_map(
             fn ($appointment) =>
@@ -987,16 +993,23 @@ class AppointmentService
      */
     private function assertCanViewAppointment(
         array $appointment,
-        int $actorUserId
+        int $actorUserId,
+        ?AgentExecutionDeadline $deadline = null
     ): string {
+        $deadline?->assertActive();
         if ($actorUserId <= 0) {
             throw new \DomainException('Authentication required.');
         }
 
         // Patient ownership
-        if ($this->authorizationService->hasRole($actorUserId, 'patient')) {
+        if ($this->authorizationService->hasRole(
+            $actorUserId,
+            'patient',
+            $deadline
+        )) {
             $patientProfile = $this->patientProfileModel
                 ->findByUserId($actorUserId);
+            $deadline?->assertActive();
 
             if (
                 !$patientProfile
@@ -1013,9 +1026,14 @@ class AppointmentService
         }
 
         // Doctor ownership
-        if ($this->authorizationService->hasRole($actorUserId, 'doctor')) {
+        if ($this->authorizationService->hasRole(
+            $actorUserId,
+            'doctor',
+            $deadline
+        )) {
             $doctorProfile = $this->doctorProfileModel
                 ->findByUserId($actorUserId);
+            $deadline?->assertActive();
 
             if (
                 !$doctorProfile ||
@@ -1034,7 +1052,8 @@ class AppointmentService
         if (
             $this->authorizationService->hasPermission(
                 $actorUserId,
-                'appointments.view'
+                'appointments.view',
+                $deadline
             )
         ) {
             return 'admin';
@@ -1133,8 +1152,10 @@ class AppointmentService
      */
     public function getAppointmentById(
         int $appointmentId,
-        int $actorUserId
+        int $actorUserId,
+        ?AgentExecutionDeadline $deadline = null
     ): array {
+        $deadline?->assertActive();
         if ($appointmentId <= 0 || $actorUserId <= 0) {
             throw new \InvalidArgumentException(
                 'Invalid appointment or user ID.'
@@ -1142,6 +1163,7 @@ class AppointmentService
         }
 
         $appointment = $this->appointmentModel->find($appointmentId);
+        $deadline?->assertActive();
 
         if (!$appointment) {
             throw new \DomainException('Appointment not found.');
@@ -1149,12 +1171,14 @@ class AppointmentService
 
         $accessContext = $this->assertCanViewAppointment(
             $appointment,
-            $actorUserId
+            $actorUserId,
+            $deadline
         );
 
         $details = $this->appointmentModel->findWithDetails(
             $appointmentId
         );
+        $deadline?->assertActive();
 
         if (!$details) {
             throw new \DomainException('Appointment not found.');
