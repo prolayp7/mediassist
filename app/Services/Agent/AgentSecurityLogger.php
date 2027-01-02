@@ -14,6 +14,8 @@ class AgentSecurityLogger
         'agent.request.rejected',
         'agent.output.blocked',
         'agent.authorization.denied',
+        'agent.provider.completed',
+        'agent.provider.failed',
     ];
 
     private LoggerInterface $logger;
@@ -39,7 +41,8 @@ class AgentSecurityLogger
             'agent.emergency.detector_failed',
             'agent.emergency.audit_failed' => 'error',
             'agent.output.blocked',
-            'agent.authorization.denied' => 'warning',
+            'agent.authorization.denied',
+            'agent.provider.failed' => 'warning',
             default => 'notice',
         };
 

@@ -24,6 +24,8 @@ class AgentLogRedactor
             'rejected',
             'blocked',
             'denied',
+            'completed',
+            'provider_failed',
         ],
         'error_category' => [
             'invalid_request',
@@ -36,6 +38,15 @@ class AgentLogRedactor
             'detector_failure',
             'unsafe_output',
             'internal',
+            'invalid_configuration',
+            'authentication_failure',
+            'rate_limit',
+            'provider_timeout',
+            'provider_unavailable',
+            'invalid_provider_response',
+            'local_validation_failure',
+            'transport_failure',
+            'invalid_request',
         ],
     ];
 
@@ -70,9 +81,24 @@ class AgentLogRedactor
             }
 
             if (
-                in_array($key, ['request_bytes', 'duration_ms'], true)
+                in_array(
+                    $key,
+                    ['request_bytes', 'duration_ms', 'retry_count'],
+                    true
+                )
                 && is_int($value)
                 && $value >= 0
+                && ($key !== 'retry_count' || $value <= 1)
+            ) {
+                $safe[$key] = $value;
+                continue;
+            }
+
+            if (
+                $key === 'http_status'
+                && is_int($value)
+                && $value >= 100
+                && $value <= 599
             ) {
                 $safe[$key] = $value;
                 continue;

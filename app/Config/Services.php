@@ -4,6 +4,7 @@ namespace Config;
 
 use App\Services\DelegatedInternalTokenService;
 use App\Services\KnowledgeIndexingExecutionClient;
+use App\Services\Agent\AgentProviderFactory;
 use CodeIgniter\Config\BaseService;
 
 /**
@@ -21,6 +22,16 @@ use CodeIgniter\Config\BaseService;
  */
 class Services extends BaseService
 {
+    public static function agentProviderFactory(
+        bool $getShared = true
+    ): AgentProviderFactory {
+        if ($getShared) {
+            return static::getSharedInstance('agentProviderFactory');
+        }
+
+        return new AgentProviderFactory();
+    }
+
     public static function knowledgeIndexingExecutionClient(
         bool $getShared = true
     ): KnowledgeIndexingExecutionClient {
