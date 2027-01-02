@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\KnowledgeAuditEventModel;
 use App\Models\KnowledgeIndexGenerationModel;
-use App\Models\KnowledgeIngestionJobModel;
 use App\Models\KnowledgeIngestionOutboxModel;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
@@ -79,43 +78,6 @@ class KnowledgeIndexingResultService
                 );
             }
 
-            $existingResult = $this->db->table('knowledge_audit_events')
-                ->where('operation_id', $operationId)
-                ->where('event_type', 'KNOWLEDGE_INDEXING_RESULT_ACCEPTED')
-                ->get()
-                ->getRowArray();
-
-            if ($existingResult !== null) {
-                $stored = json_decode(
-                    (string) ($existingResult['metadata'] ?? '{}'),
-                    true
-                );
-                $stored = is_array($stored) ? $stored : [];
-                $incomingFingerprint = hash(
-                    'sha256',
-                    json_encode($result, JSON_UNESCAPED_SLASHES)
-                );
-                $storedFingerprint = (string) (
-                    $stored['result_fingerprint'] ?? ''
-                );
-
-                if ($storedFingerprint !== ''
-                    && $storedFingerprint !== $incomingFingerprint
-                ) {
-                    throw new InvalidArgumentException(
-                        'Conflicting indexing result replay.'
-                    );
-                }
-
-                $this->db->transCommit();
-                return [
-                    'status' => 'duplicate',
-                    'operation_id' => $operationId,
-                    'correlation_id' => $correlationId,
-                    'generation_id' => $generationStableId,
-                ];
-            }
-
             $outboxEventId = (string) $result['outbox_event_id'];
             $claimOwner = (string) $result['claim_owner'];
             $fencingToken = (int) $result['fencing_token'];
@@ -135,6 +97,90 @@ class KnowledgeIndexingResultService
             ) {
                 throw new InvalidArgumentException(
                     'Outbox operation identity mismatch.'
+                );
+            }
+
+            $claim = [
+                'outbox_event_id' => $outboxEventId,
+                'claim_owner' => $claimOwner,
+                'fencing_token' => $fencingToken,
+                'claim_attempt' => $claimAttempt,
+            ];
+            $attemptService = new KnowledgeIndexingExecutionAttemptService(
+                $this->db
+            );
+            $executionAttempt = $attemptService->lockForAcceptedResult(
+                (int) $outbox['id'],
+                (int) $job['id'],
+                $correlationId,
+                $claim
+            );
+
+            $existingResult = $this->db->table('knowledge_audit_events')
+                ->where('operation_id', $operationId)
+                ->whereIn('event_type', [
+                    'KNOWLEDGE_INDEXING_RESULT_ACCEPTED',
+                    'KNOWLEDGE_INDEXING_RESULT_FAILED',
+                ])
+                ->orderBy('id', 'DESC')
+                ->get()
+                ->getRowArray();
+            if ($existingResult !== null) {
+                $stored = json_decode(
+                    (string) ($existingResult['metadata'] ?? '{}'),
+                    true
+                );
+                $stored = is_array($stored) ? $stored : [];
+                $incomingFingerprint = hash(
+                    'sha256',
+                    json_encode($result, JSON_UNESCAPED_SLASHES)
+                );
+                $storedFingerprint = (string) (
+                    $stored['result_fingerprint'] ?? ''
+                );
+
+                if (
+                    $storedFingerprint === ''
+                    || $storedFingerprint !== $incomingFingerprint
+                    || (
+                        isset($stored['execution_attempt_uuid'])
+                        && (
+                            $executionAttempt === null
+                            || (string) $stored['execution_attempt_uuid']
+                                !== (string) $executionAttempt[
+                                    'execution_attempt_uuid'
+                                ]
+                        )
+                    )
+                ) {
+                    throw new InvalidArgumentException(
+                        'Conflicting indexing result replay.'
+                    );
+                }
+
+                if (! $this->db->transCommit()) {
+                    throw new RuntimeException(
+                        'Unable to commit duplicate indexing result.'
+                    );
+                }
+                return [
+                    'status' => 'duplicate',
+                    'operation_id' => $operationId,
+                    'correlation_id' => $correlationId,
+                    'generation_id' => $generationStableId,
+                ];
+            }
+
+            if (
+                $executionAttempt === null
+                || (int) ($executionAttempt['active_job_id'] ?? 0)
+                    !== (int) $job['id']
+                || ! KnowledgeIndexingExecutionAttemptService::isUnresolvedState(
+                    (string) $executionAttempt['execution_state']
+                )
+            ) {
+                throw new InvalidArgumentException(
+                    'No unresolved execution attempt matches the result claim.'
                 );
             }
 
@@ -209,9 +255,9 @@ class KnowledgeIndexingResultService
             }
             $now = date('Y-m-d H:i:s', strtotime($completedAt));
 
-            $jobUpdated = (new KnowledgeIngestionJobModel())->update(
-                (int) $job['id'],
-                [
+            $jobUpdated = $this->db->table('knowledge_ingestion_jobs')
+                ->where('id', (int) $job['id'])
+                ->update([
                     'status' => $jobStatus,
                     'attempt_count' => (int) $job['attempt_count'],
                     'completed_at' => $now,
@@ -224,8 +270,7 @@ class KnowledgeIndexingResultService
                             $result['failure_information'],
                             JSON_UNESCAPED_SLASHES
                         ),
-                ]
-            );
+                ]);
 
             if ($jobUpdated === false) {
                 throw new RuntimeException(
@@ -233,10 +278,19 @@ class KnowledgeIndexingResultService
                 );
             }
 
+            $acceptedAttempt = $attemptService->acceptResultWithinTransaction(
+                $executionAttempt,
+                $result,
+                $job,
+                $status === 'completed'
+                    ? KnowledgeIndexingExecutionAttemptService::STATE_COMPLETED
+                    : KnowledgeIndexingExecutionAttemptService::STATE_FAILURE_ACCEPTED
+            );
             $this->appendAuditEvent(
                 $result,
                 $job,
                 $generation,
+                $acceptedAttempt,
                 $status === 'completed'
                     ? 'KNOWLEDGE_INDEXING_RESULT_ACCEPTED'
                     : 'KNOWLEDGE_INDEXING_RESULT_FAILED',
@@ -594,10 +648,11 @@ class KnowledgeIndexingResultService
         array $result,
         array $job,
         array $generation,
+        array $executionAttempt,
         string $eventType,
         string $outcome
     ): void {
-        $inserted = (new KnowledgeAuditEventModel())->insert([
+        $inserted = $this->db->table('knowledge_audit_events')->insert([
             'event_id' => $this->uuid(),
             'event_type' => $eventType,
             'actor_type' => 'SYSTEM',
@@ -610,10 +665,17 @@ class KnowledgeIndexingResultService
             'correlation_id' => (string) $result['correlation_id'],
             'previous_state' => (string) $job['status'],
             'new_state' => (string) $result['overall_status'],
-            'sequence_number' => null,
-            'fencing_version' => null,
+            'sequence_number' => (int) $result['claim_attempt'],
+            'fencing_version' => (int) $result['fencing_token'],
             'metadata' => json_encode([
                 'contract_version' => self::CONTRACT_VERSION,
+                'execution_attempt_uuid' => (
+                    $executionAttempt['execution_attempt_uuid']
+                ),
+                'outbox_event_id' => $result['outbox_event_id'],
+                'claim_owner' => $result['claim_owner'],
+                'fencing_token' => $result['fencing_token'],
+                'claim_attempt' => $result['claim_attempt'],
                 'result_fingerprint' => hash(
                     'sha256',
                     json_encode(
@@ -631,7 +693,7 @@ class KnowledgeIndexingResultService
             'failure_code' => $outcome === 'SUCCESS'
                 ? null
                 : 'INDEXING_RESULT_FAILED',
-            'created_at' => date('Y-m-d H:i:s'),
+            'created_at' => $this->databaseNow(),
         ]);
 
         if ($inserted === false) {
@@ -657,5 +719,14 @@ class KnowledgeIndexingResultService
             . substr($hex, 16, 4)
             . '-'
             . substr($hex, 20, 12);
+    }
+
+    private function databaseNow(): string
+    {
+        $row = $this->db->query(
+            'SELECT CURRENT_TIMESTAMP AS now'
+        )->getRowArray();
+
+        return (string) ($row['now'] ?? date('Y-m-d H:i:s'));
     }
 }

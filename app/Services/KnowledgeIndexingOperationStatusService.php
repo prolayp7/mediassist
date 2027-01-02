@@ -86,6 +86,31 @@ class KnowledgeIndexingOperationStatusService
             ->get()
             ->getRowArray();
 
+        $executionAttempt = $this->db->table(
+            'knowledge_indexing_execution_attempts'
+        )
+            ->where('job_id', (int) $job['id'])
+            ->orderBy('id', 'DESC')
+            ->get()
+            ->getRowArray();
+        $legacyExecutionUnresolved = $outbox !== null
+            && (int) ($outbox['legacy_execution_unresolved'] ?? 0) === 1
+            && $accepted === null
+            && (string) ($rejected['event_type'] ?? '')
+                !== 'KNOWLEDGE_INDEXING_RESULT_FAILED';
+        $legacyRedispatchQuarantined = $outbox !== null
+            && (int) ($outbox['legacy_execution_unresolved'] ?? 0) === 1;
+        $executionAttemptState = $executionAttempt === null
+            ? null
+            : (string) $executionAttempt['execution_state'];
+        $executionAttemptUnresolved = $legacyExecutionUnresolved
+            || (
+                $executionAttempt !== null
+                && KnowledgeIndexingExecutionAttemptService::blocksRedispatch(
+                    $executionAttempt
+                )
+            );
+
         $nowRow = $this->db->query(
             'SELECT CURRENT_TIMESTAMP AS now'
         )->getRowArray();
@@ -127,7 +152,9 @@ class KnowledgeIndexingOperationStatusService
             true
         )
             && $attemptCount < $maxAttempts
-            && $jobStatus !== 'INDEXED';
+            && $jobStatus !== 'INDEXED'
+            && ! $executionAttemptUnresolved
+            && ! $legacyRedispatchQuarantined;
 
         $overallStatus = $this->deriveOverallStatus(
             $jobStatus,
@@ -137,15 +164,25 @@ class KnowledgeIndexingOperationStatusService
             $leaseExpired
         );
 
-        $failureClass = $accepted === null
-            && $rejected !== null
-            ? 'RESULT_REJECTED'
+        $failureClass = $executionAttemptUnresolved
+            ? (
+                $legacyExecutionUnresolved
+                    ? 'LEGACY_EXECUTION_HISTORY_UNKNOWN'
+                    : (
+                        (string) ($executionAttempt['failure_classification'] ?? '')
+                        ?: 'EXECUTION_OUTCOME_UNRESOLVED'
+                    )
+            )
             : (
-                $leaseExpired
-                    ? 'LEASE_EXPIRED'
-                    : (($outbox['last_error_class'] ?? null)
-                        ? (string) $outbox['last_error_class']
-                        : null)
+                $accepted === null && $rejected !== null
+                    ? 'RESULT_REJECTED'
+                    : (
+                        $leaseExpired
+                            ? 'LEASE_EXPIRED'
+                            : (($outbox['last_error_class'] ?? null)
+                                ? (string) $outbox['last_error_class']
+                                : null)
+                    )
             );
 
         $expectedVectorCount = $acceptedResult === null
@@ -190,6 +227,12 @@ class KnowledgeIndexingOperationStatusService
             'accepted_result_status' => $accepted === null
                 ? 'not_received'
                 : 'accepted',
+            'execution_attempt_uuid' => $executionAttempt === null
+                ? null
+                : (string) $executionAttempt['execution_attempt_uuid'],
+            'execution_attempt_state' => $executionAttemptState,
+            'execution_attempt_unresolved' => $executionAttemptUnresolved,
+            'legacy_redispatch_quarantined' => $legacyRedispatchQuarantined,
             'expected_vector_count' => (int) (
                 $job['expected_chunk_count'] ?? 0
             ),

@@ -296,7 +296,7 @@ class DelegatedInternalTokenService
         ];
         $resultContext = array_merge($resultContext, $claimContext);
 
-        return [
+        $bundle = [
             'contract_version' => '5f-p6a-v1',
             'operation_id' => $operationId,
             'correlation_id' => $correlationId,
@@ -328,6 +328,19 @@ class DelegatedInternalTokenService
                 ),
             ],
         ];
+
+        if (! $outboxModel->reserveClaimCredentialIssuance(
+            $outboxEventId,
+            $operationId,
+            $correlationId,
+            $claimContext
+        )) {
+            throw new InvalidArgumentException(
+                'The matching P2 execution attempt is no longer issuable.'
+            );
+        }
+
+        return $bundle;
     }
 
     public function issueStatusToken(
