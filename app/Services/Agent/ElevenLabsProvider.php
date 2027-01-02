@@ -112,7 +112,7 @@ final class ElevenLabsProvider
             );
         }
 
-        $token = $payload['conversation_token'] ?? $payload['token'] ?? null;
+        $token = $payload['token'] ?? null;
         $providerConversationId =
             $payload['conversation_id'] ?? null;
         if (
@@ -130,6 +130,8 @@ final class ElevenLabsProvider
             );
         }
 
+        unset($payload, $response);
+
         return [
             'token' => $token,
             'conversation_id' => $providerConversationId,
@@ -143,7 +145,7 @@ final class ElevenLabsProvider
 
     public function verifyConversation(
         string $providerConversationId
-    ): bool {
+    ): array {
         try {
             $this->config->validate();
         } catch (Throwable) {
@@ -216,7 +218,9 @@ final class ElevenLabsProvider
 
         $status = $response->getStatusCode();
         if ($status === 404) {
-            return false;
+            throw new ElevenLabsProviderException(
+                ElevenLabsProviderException::INVALID_PROVIDER_RESPONSE
+            );
         }
         if ($status === 401 || $status === 403) {
             throw new ElevenLabsProviderException(
@@ -231,7 +235,9 @@ final class ElevenLabsProvider
             );
         }
         if ($status < 200 || $status >= 300) {
-            return false;
+            throw new ElevenLabsProviderException(
+                ElevenLabsProviderException::INVALID_PROVIDER_RESPONSE
+            );
         }
 
         try {
@@ -247,22 +253,43 @@ final class ElevenLabsProvider
             );
         }
 
-        $metadata = $payload['metadata'] ?? null;
-        $authorizationMethod = is_array($metadata)
-            ? ($metadata['authorization_method'] ?? null)
-            : null;
+        $conversationId = $payload['conversation_id'] ?? null;
+        $agentId = $payload['agent_id'] ?? null;
+        $providerStatus = $payload['status'] ?? null;
 
-        return (
-            ($payload['conversation_id'] ?? null)
-                === $providerConversationId
-            && ($payload['agent_id'] ?? null)
-                === $this->config->agentId
-            && in_array(
-                $payload['status'] ?? null,
-                ['initiated', 'in-progress', 'done'],
-                true
+        unset($payload);
+        unset($response);
+
+        if (
+            ! is_string($conversationId)
+            || ! preg_match(
+                '/^[A-Za-z0-9_-]{1,128}$/D',
+                $conversationId
             )
-            && $authorizationMethod === 'livekit_token'
-        );
+            || $conversationId !== $providerConversationId
+            || ! is_string($agentId)
+            || $agentId !== $this->config->agentId
+            || ! is_string($providerStatus)
+        ) {
+            throw new ElevenLabsProviderException(
+                ElevenLabsProviderException::INVALID_PROVIDER_RESPONSE
+            );
+        }
+
+        return match ($providerStatus) {
+            'initiated', 'in-progress' => [
+                'status' => $providerStatus,
+                'eligible' => true,
+                'terminal' => false,
+            ],
+            'processing', 'done', 'failed' => [
+                'status' => $providerStatus,
+                'eligible' => false,
+                'terminal' => true,
+            ],
+            default => throw new ElevenLabsProviderException(
+                ElevenLabsProviderException::INVALID_PROVIDER_RESPONSE
+            ),
+        };
     }
 }

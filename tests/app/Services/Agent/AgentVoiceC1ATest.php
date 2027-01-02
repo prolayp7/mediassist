@@ -61,7 +61,7 @@ final class AgentVoiceC1ATest extends CIUnitTestCase
         $provider->conversationToken();
     }
 
-    public function testProviderConversationVerificationRequiresConfiguredAgentAndMethod(): void
+    public function testProviderConversationVerificationRequiresConfiguredAgentAndDocumentedStatus(): void
     {
         $config = new ElevenLabsProviderConfig();
         $config->apiKey = 'test-api-key';
@@ -76,7 +76,6 @@ final class AgentVoiceC1ATest extends CIUnitTestCase
                 'conversation_id' => 'conv_provider_1',
                 'agent_id' => 'agent_expected',
                 'status' => 'in-progress',
-                'metadata' => ['authorization_method' => 'livekit_token'],
                 'transcript' => [],
             ], JSON_THROW_ON_ERROR)
         );
@@ -85,9 +84,12 @@ final class AgentVoiceC1ATest extends CIUnitTestCase
         $client->method('request')->willReturn($response);
 
         $provider = new ElevenLabsProvider($config, $client);
-        $this->assertTrue(
-            $provider->verifyConversation('conv_provider_1')
+        $verification = $provider->verifyConversation(
+            'conv_provider_1'
         );
+        $this->assertTrue($verification['eligible']);
+        $this->assertFalse($verification['terminal']);
+        $this->assertSame('in-progress', $verification['status']);
 
         $wrongAgentResponse = $this->createStub(ResponseInterface::class);
         $wrongAgentResponse->method('getStatusCode')->willReturn(200);
@@ -96,7 +98,6 @@ final class AgentVoiceC1ATest extends CIUnitTestCase
                 'conversation_id' => 'conv_provider_1',
                 'agent_id' => 'agent_other',
                 'status' => 'in-progress',
-                'metadata' => ['authorization_method' => 'livekit_token'],
             ], JSON_THROW_ON_ERROR)
         );
         $wrongAgentClient = $this->createStub(CURLRequest::class);
@@ -104,12 +105,265 @@ final class AgentVoiceC1ATest extends CIUnitTestCase
             $wrongAgentResponse
         );
 
-        $this->assertFalse(
+        try {
             (new ElevenLabsProvider(
                 $config,
                 $wrongAgentClient
-            ))->verifyConversation('conv_provider_1')
+            ))->verifyConversation('conv_provider_1');
+            $this->fail('Mismatched agent ID was accepted.');
+        } catch (ElevenLabsProviderException $exception) {
+            $this->assertSame(
+                ElevenLabsProviderException::INVALID_PROVIDER_RESPONSE,
+                $exception->category()
+            );
+        }
+    }
+
+    public function testValidAndMalformedWebRtcTokenResponses(): void
+    {
+        $config = new ElevenLabsProviderConfig();
+        $config->apiKey = 'test-api-key';
+        $config->agentId = 'test-agent';
+        $config->apiBaseUrl = 'https://api.elevenlabs.example';
+
+        foreach ([
+            [['conversation_id' => 'conv_1'], 'missing token'],
+            [['token' => 'token_1'], 'missing conversation ID'],
+            [['token' => '', 'conversation_id' => 'conv_1'], 'empty token'],
+            [['token' => 'token_1', 'conversation_id' => 'bad id'], 'bad ID'],
+            [['conversation_token' => 'token_1', 'conversation_id' => 'conv_1'], 'old token field'],
+        ] as [$payload, $label]) {
+            $response = $this->createStub(ResponseInterface::class);
+            $response->method('getStatusCode')->willReturn(200);
+            $response->method('getBody')->willReturn(
+                json_encode($payload, JSON_THROW_ON_ERROR)
+            );
+            $client = $this->createStub(CURLRequest::class);
+            $client->method('request')->willReturn($response);
+
+            try {
+                (new ElevenLabsProvider(
+                    $config,
+                    $client
+                ))->conversationSession();
+                $this->fail($label . ' was accepted.');
+            } catch (ElevenLabsProviderException $exception) {
+                $this->assertSame(
+                    ElevenLabsProviderException::INVALID_PROVIDER_RESPONSE,
+                    $exception->category()
+                );
+            }
+        }
+
+        $response = $this->createStub(ResponseInterface::class);
+        $response->method('getStatusCode')->willReturn(200);
+        $response->method('getBody')->willReturn(
+            json_encode([
+                'token' => 'token_1',
+                'conversation_id' => 'conv_1',
+            ], JSON_THROW_ON_ERROR)
         );
+        $client = $this->createStub(CURLRequest::class);
+        $client->method('request')->willReturn($response);
+
+        $this->assertSame(
+            ['token' => 'token_1', 'conversation_id' => 'conv_1'],
+            (new ElevenLabsProvider(
+                $config,
+                $client
+            ))->conversationSession()
+        );
+    }
+
+    public function testDocumentedConversationStatusesHaveExplicitLifecycleMapping(): void
+    {
+        $config = new ElevenLabsProviderConfig();
+        $config->apiKey = 'test-api-key';
+        $config->agentId = 'test-agent';
+        $config->apiBaseUrl = 'https://api.elevenlabs.example';
+
+        foreach ([
+            ['initiated', true, false],
+            ['in-progress', true, false],
+            ['processing', false, true],
+            ['done', false, true],
+            ['failed', false, true],
+        ] as [$providerStatus, $eligible, $terminal]) {
+            $response = $this->createStub(ResponseInterface::class);
+            $response->method('getStatusCode')->willReturn(200);
+            $response->method('getBody')->willReturn(
+                json_encode([
+                    'conversation_id' => 'conv_1',
+                    'agent_id' => 'test-agent',
+                    'status' => $providerStatus,
+                    'transcript' => [
+                        ['role' => 'user', 'message' => 'private'],
+                    ],
+                ], JSON_THROW_ON_ERROR)
+            );
+            $client = $this->createStub(CURLRequest::class);
+            $client->method('request')->willReturn($response);
+
+            $verification = (new ElevenLabsProvider(
+                $config,
+                $client
+            ))->verifyConversation('conv_1');
+
+            $this->assertSame($providerStatus, $verification['status']);
+            $this->assertSame($eligible, $verification['eligible']);
+            $this->assertSame($terminal, $verification['terminal']);
+            $this->assertArrayNotHasKey('transcript', $verification);
+        }
+
+        foreach ([null, 'unknown'] as $providerStatus) {
+            $payload = [
+                'conversation_id' => 'conv_1',
+                'agent_id' => 'test-agent',
+            ];
+            if ($providerStatus !== null) {
+                $payload['status'] = $providerStatus;
+            }
+
+            $response = $this->createStub(ResponseInterface::class);
+            $response->method('getStatusCode')->willReturn(200);
+            $response->method('getBody')->willReturn(
+                json_encode($payload, JSON_THROW_ON_ERROR)
+            );
+            $client = $this->createStub(CURLRequest::class);
+            $client->method('request')->willReturn($response);
+
+            try {
+                (new ElevenLabsProvider(
+                    $config,
+                    $client
+                ))->verifyConversation('conv_1');
+                $this->fail('Unknown or missing status was accepted.');
+            } catch (ElevenLabsProviderException $exception) {
+                $this->assertSame(
+                    ElevenLabsProviderException::INVALID_PROVIDER_RESPONSE,
+                    $exception->category()
+                );
+            }
+        }
+    }
+
+    public function testMalformedProviderConversationDetailsFailClosed(): void
+    {
+        $config = new ElevenLabsProviderConfig();
+        $config->apiKey = 'test-api-key';
+        $config->agentId = 'test-agent';
+        $config->apiBaseUrl = 'https://api.elevenlabs.example';
+
+        foreach ([
+            ['agent_id' => 'test-agent', 'status' => 'in-progress'],
+            ['conversation_id' => 'conv_other', 'agent_id' => 'test-agent', 'status' => 'in-progress'],
+            ['conversation_id' => 'conv_1', 'agent_id' => 'agent_other', 'status' => 'in-progress'],
+        ] as $payload) {
+            $response = $this->createStub(ResponseInterface::class);
+            $response->method('getStatusCode')->willReturn(200);
+            $response->method('getBody')->willReturn(
+                json_encode($payload, JSON_THROW_ON_ERROR)
+            );
+            $client = $this->createStub(CURLRequest::class);
+            $client->method('request')->willReturn($response);
+
+            try {
+                (new ElevenLabsProvider(
+                    $config,
+                    $client
+                ))->verifyConversation('conv_1');
+                $this->fail('Malformed conversation details were accepted.');
+            } catch (ElevenLabsProviderException $exception) {
+                $this->assertSame(
+                    ElevenLabsProviderException::INVALID_PROVIDER_RESPONSE,
+                    $exception->category()
+                );
+            }
+        }
+    }
+
+    public function testUndocumentedAuthorizationFieldIsIrrelevantAndSensitiveDataIsNotRetained(): void
+    {
+        $config = new ElevenLabsProviderConfig();
+        $config->apiKey = 'test-api-key';
+        $config->agentId = 'test-agent';
+        $config->apiBaseUrl = 'https://api.elevenlabs.example';
+
+        $response = $this->createStub(ResponseInterface::class);
+        $response->method('getStatusCode')->willReturn(200);
+        $response->method('getBody')->willReturn(
+            json_encode([
+                'conversation_id' => 'conv_1',
+                'agent_id' => 'test-agent',
+                'status' => 'initiated',
+                'metadata' => ['authorization_method' => 'livekit_token'],
+                'livekit_token' => 'must-not-be-used',
+                'transcript' => [
+                    ['role' => 'user', 'message' => 'private transcript'],
+                ],
+                'has_audio' => true,
+            ], JSON_THROW_ON_ERROR)
+        );
+        $client = $this->createStub(CURLRequest::class);
+        $client->method('request')->willReturn($response);
+
+        $verification = (new ElevenLabsProvider(
+            $config,
+            $client
+        ))->verifyConversation('conv_1');
+
+        $this->assertSame(
+            ['status' => 'initiated', 'eligible' => true, 'terminal' => false],
+            $verification
+        );
+        $this->assertArrayNotHasKey('transcript', $verification);
+        $this->assertArrayNotHasKey('livekit_token', $verification);
+
+        $providerSource = file_get_contents(
+            APPPATH . 'Services/Agent/ElevenLabsProvider.php'
+        );
+        $this->assertIsString($providerSource);
+        $this->assertStringNotContainsString(
+            'authorization_method',
+            $providerSource
+        );
+        $this->assertStringNotContainsString(
+            'livekit_token',
+            $providerSource
+        );
+    }
+
+    public function testProviderHttpFailureMapsSafely(): void
+    {
+        $config = new ElevenLabsProviderConfig();
+        $config->apiKey = 'test-api-key';
+        $config->agentId = 'test-agent';
+        $config->apiBaseUrl = 'https://api.elevenlabs.example';
+
+        $response = $this->createStub(ResponseInterface::class);
+        $response->method('getStatusCode')->willReturn(503);
+        $response->method('getBody')->willReturn(
+            'provider secret or transcript must not escape'
+        );
+        $client = $this->createStub(CURLRequest::class);
+        $client->method('request')->willReturn($response);
+
+        try {
+            (new ElevenLabsProvider(
+                $config,
+                $client
+            ))->verifyConversation('conv_1');
+            $this->fail('Provider HTTP failure was accepted.');
+        } catch (ElevenLabsProviderException $exception) {
+            $this->assertSame(
+                ElevenLabsProviderException::PROVIDER_UNAVAILABLE,
+                $exception->category()
+            );
+            $this->assertStringNotContainsString(
+                'transcript',
+                $exception->getMessage()
+            );
+        }
     }
 
     public function testMalformedProviderResponseFailsClosed(): void
@@ -231,6 +485,51 @@ final class AgentVoiceC1ATest extends CIUnitTestCase
         ));
     }
 
+    public function testTerminalProviderStatusesCloseLocalSession(): void
+    {
+        foreach (['processing', 'done', 'failed'] as $providerStatus) {
+            $stored = [];
+            $cache = $this->createStub(CacheInterface::class);
+            $cache->method('save')
+                ->willReturnCallback(
+                    static function (string $key, mixed $value, int $ttl = 0)
+                    use (&$stored): bool {
+                        $stored[$key] = $value;
+                        return true;
+                    }
+                );
+            $cache->method('get')
+                ->willReturnCallback(
+                    static function (string $key) use (&$stored): mixed {
+                        return $stored[$key] ?? null;
+                    }
+                );
+            $cache->method('delete')
+                ->willReturnCallback(
+                    static function (string $key) use (&$stored): bool {
+                        unset($stored[$key]);
+                        return true;
+                    }
+                );
+
+            $service = new AgentVoiceConversationService($cache);
+            $conversation = $service->create(42);
+            $id = $conversation['conversation_id'];
+            $this->assertTrue(
+                $service->bindIssuedProviderConversation(
+                    $id,
+                    42,
+                    'conv_1'
+                )
+            );
+
+            $this->assertTrue(
+                $service->expireTerminal($id, 42, $providerStatus)
+            );
+            $this->assertFalse($service->owns($id, 42));
+        }
+    }
+
     public function testExpiredAndClosedSessionsCannotBeRevived(): void
     {
         $stored = [];
@@ -270,7 +569,8 @@ final class AgentVoiceC1ATest extends CIUnitTestCase
         $stored['agent_voice_conversation_'
             . hash('sha256', $expiredId)]['expires_at'] =
             time() - 1;
-        $this->assertFalse($service->close($expiredId, 42));
+        $this->assertTrue($service->close($expiredId, 42));
+        $this->assertFalse($service->owns($expiredId, 42));
     }
 
     public function testBrowserProviderIdCannotEstablishBinding(): void

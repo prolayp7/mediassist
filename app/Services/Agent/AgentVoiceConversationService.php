@@ -180,7 +180,6 @@ final class AgentVoiceConversationService
         $value = $this->get($conversationId);
         return is_array($value)
             && (int) ($value['user_id'] ?? 0) === $userId
-            && (int) ($value['expires_at'] ?? 0) >= time()
             && ($value['status'] ?? null) === 'closed';
     }
 
@@ -190,12 +189,15 @@ final class AgentVoiceConversationService
         if (
             ! is_array($value)
             || (int) ($value['user_id'] ?? 0) !== $userId
-            || (int) ($value['expires_at'] ?? 0) < time()
         ) {
             return false;
         }
 
         if (($value['status'] ?? null) === 'closed') {
+            return true;
+        }
+        if ((int) ($value['expires_at'] ?? 0) < time()) {
+            $this->markFailed($conversationId);
             return true;
         }
 
@@ -218,6 +220,28 @@ final class AgentVoiceConversationService
             );
         }
 
+        return true;
+    }
+
+    public function expireTerminal(
+        string $conversationId,
+        int $userId,
+        string $providerStatus
+    ): bool {
+        $value = $this->get($conversationId);
+        if (
+            ! is_array($value)
+            || (int) ($value['user_id'] ?? 0) !== $userId
+            || in_array(
+                $providerStatus,
+                ['processing', 'done', 'failed'],
+                true
+            ) !== true
+        ) {
+            return false;
+        }
+
+        $this->markFailed($conversationId);
         return true;
     }
 

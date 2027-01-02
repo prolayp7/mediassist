@@ -255,10 +255,22 @@ class AgentVoiceController extends BaseController
                 ?? new ElevenLabsProvider(
                     $this->config ?? new ElevenLabsProviderConfig()
                 );
-            $verified = $provider->verifyConversation(
+            $verification = $provider->verifyConversation(
                 $providerConversationId
             );
-            if (! $verified) {
+            if ($verification['terminal'] === true) {
+                $conversationService->expireTerminal(
+                    $conversationId,
+                    $userId,
+                    $verification['status']
+                );
+                return $this->errorResponse(
+                    'Voice conversation is no longer active.',
+                    409,
+                    'provider_session_terminal'
+                );
+            }
+            if ($verification['eligible'] !== true) {
                 return $this->errorResponse(
                     'Voice conversation could not be verified.',
                     409,
