@@ -22,8 +22,6 @@ class KnowledgeIngestionOutboxModel extends Model
     private const DEFAULT_MAX_ATTEMPTS = 5;
     private const DEFAULT_LEASE_SECONDS = 300;
 
-    private BaseConnection $db;
-
     protected $table = 'knowledge_ingestion_outbox';
     protected $primaryKey = 'id';
     protected $useAutoIncrement = true;
@@ -73,6 +71,144 @@ class KnowledgeIngestionOutboxModel extends Model
             ->getRowArray();
 
         return $row;
+    }
+
+    public function findActiveClaimContext(
+        string $eventId,
+        string $operationId,
+        string $correlationId,
+        array $operationContext
+    ): ?array {
+        if (
+            trim($eventId) === ''
+            || trim($operationId) === ''
+            || trim($correlationId) === ''
+        ) {
+            return null;
+        }
+
+        $row = $this->db->query(
+            "SELECT
+                o.event_id,
+                o.lease_owner,
+                o.fencing_token,
+                o.attempt_count,
+                o.document_id AS outbox_document_id,
+                o.document_version_id AS outbox_document_version_id,
+                j.operation_id,
+                j.correlation_id,
+                j.organization_id,
+                j.expected_content_hash,
+                j.expected_byte_length,
+                j.embedding_config_fingerprint,
+                j.chunker_config_fingerprint,
+                j.vector_config_fingerprint,
+                g.stable_id AS generation_id,
+                g.collection_id,
+                g.index_config_fingerprint,
+                g.chunk_config_fingerprint,
+                g.embedding_model,
+                g.embedding_dimension
+             FROM knowledge_ingestion_outbox o
+             INNER JOIN knowledge_ingestion_jobs j ON j.id = o.job_id
+             INNER JOIN knowledge_index_generations g
+                ON g.id = j.target_generation_id
+             WHERE o.event_id = ?
+               AND j.operation_id = ?
+               AND j.correlation_id = ?
+               AND o.document_id = j.document_id
+               AND o.document_version_id = j.document_version_id
+               AND j.status NOT IN ('INDEXED', 'FAILED')
+               AND o.delivery_status = ?
+               AND o.lease_owner IS NOT NULL
+               AND o.lease_expires_at > CURRENT_TIMESTAMP
+             LIMIT 1",
+            [
+                $eventId,
+                $operationId,
+                $correlationId,
+                self::STATUS_DISPATCHING,
+            ]
+        )->getRowArray();
+
+        if ($row === null) {
+            return null;
+        }
+
+        $expectedVectorFingerprint = hash(
+            'sha256',
+            implode('|', [
+                'google-gemini',
+                (string) $row['embedding_model'],
+                (string) $row['embedding_dimension'],
+                'COSINE',
+                (string) $row['index_config_fingerprint'],
+            ])
+        );
+        $expected = [
+            'organization_id' => (string) $row['organization_id'],
+            'generation_id' => (string) $row['generation_id'],
+            'document_id' => (string) $row['outbox_document_id'],
+            'document_version_id' => (string) (
+                $row['outbox_document_version_id']
+            ),
+            'collection_name' => (string) $row['collection_id'],
+            'expected_sha256' => strtolower(
+                (string) $row['expected_content_hash']
+            ),
+            'expected_length' => (int) $row['expected_byte_length'],
+            'embedding_config_fingerprint' => (string) (
+                $row['embedding_config_fingerprint']
+            ),
+            'chunker_config_fingerprint' => (string) (
+                $row['chunker_config_fingerprint']
+            ),
+            'vector_config_fingerprint' => (string) (
+                $row['vector_config_fingerprint']
+            ),
+        ];
+
+        foreach ($expected as $field => $value) {
+            if (
+                ! array_key_exists($field, $operationContext)
+                || (string) $operationContext[$field] !== (string) $value
+            ) {
+                return null;
+            }
+        }
+
+        if (
+            strtolower((string) $row['expected_content_hash'])
+                !== strtolower((string) $operationContext['expected_sha256'])
+            || (int) $row['expected_byte_length']
+                !== (int) $operationContext['expected_length']
+            || (string) $row['embedding_config_fingerprint']
+                !== (string) $row['index_config_fingerprint']
+            || (string) $row['chunker_config_fingerprint']
+                !== (string) $row['chunk_config_fingerprint']
+            || (string) $row['vector_config_fingerprint']
+                !== $expectedVectorFingerprint
+        ) {
+            return null;
+        }
+
+        $claimOwner = (string) ($row['lease_owner'] ?? '');
+        $fencingToken = (int) ($row['fencing_token'] ?? 0);
+        $claimAttempt = (int) ($row['attempt_count'] ?? 0);
+        if (
+            $claimOwner === ''
+            || $fencingToken < 1
+            || $claimAttempt < 1
+        ) {
+            return null;
+        }
+
+        return [
+            'outbox_event_id' => (string) $row['event_id'],
+            'claim_owner' => $claimOwner,
+            'fencing_token' => $fencingToken,
+            'claim_attempt' => $claimAttempt,
+        ];
     }
 
     public function claimEligible(

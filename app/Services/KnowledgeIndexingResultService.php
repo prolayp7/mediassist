@@ -23,9 +23,18 @@ class KnowledgeIndexingResultService
         $this->db = $db ?? Database::connect();
     }
 
-    public function process(array $result): array
+    public function process(
+        array $result,
+        array $delegatedContext,
+        string $delegatedOperationId
+    ): array
     {
         $this->validateContract($result);
+        $this->validateDelegatedContext(
+            $result,
+            $delegatedContext,
+            $delegatedOperationId
+        );
 
         $operationId = (string) $result['operation_id'];
         $correlationId = (string) $result['correlation_id'];
@@ -414,6 +423,76 @@ class KnowledgeIndexingResultService
             throw new InvalidArgumentException(
                 'Indexing result status is invalid.'
             );
+        }
+    }
+
+    private function validateDelegatedContext(
+        array $result,
+        array $context,
+        string $delegatedOperationId
+    ): void {
+        $stringBindings = [
+            'organization_id' => 'organization_id',
+            'generation_id' => 'generation_id',
+            'collection_name' => 'collection_name',
+            'document_id' => 'document_id',
+            'document_version_id' => 'document_version_id',
+            'operation_id' => 'operation_id',
+            'correlation_id' => 'correlation_id',
+            'expected_sha256' => 'expected_content_hash',
+            'embedding_config_fingerprint' => (
+                'embedding_config_fingerprint'
+            ),
+            'chunker_config_fingerprint' => (
+                'chunker_config_fingerprint'
+            ),
+            'vector_config_fingerprint' => 'vector_config_fingerprint',
+        ];
+
+        if (
+            $delegatedOperationId === ''
+            || $delegatedOperationId !== (string) $result['operation_id']
+        ) {
+            throw new InvalidArgumentException(
+                'Delegated operation identity does not match the result.'
+            );
+        }
+
+        foreach ($stringBindings as $contextField => $resultField) {
+            if (
+                ! is_string($context[$contextField] ?? null)
+                || (string) $context[$contextField]
+                    !== (string) $result[$resultField]
+            ) {
+                throw new InvalidArgumentException(
+                    'Delegated token context does not match the result.'
+                );
+            }
+        }
+
+        foreach ([
+            'outbox_event_id',
+            'claim_owner',
+        ] as $field) {
+            if (
+                ! is_string($context[$field] ?? null)
+                || $context[$field] !== $result[$field]
+            ) {
+                throw new InvalidArgumentException(
+                    'Delegated P2 claim context does not match the result.'
+                );
+            }
+        }
+
+        foreach (['fencing_token', 'claim_attempt'] as $field) {
+            if (
+                ! is_int($context[$field] ?? null)
+                || $context[$field] !== $result[$field]
+            ) {
+                throw new InvalidArgumentException(
+                    'Delegated P2 claim context does not match the result.'
+                );
+            }
         }
     }
 

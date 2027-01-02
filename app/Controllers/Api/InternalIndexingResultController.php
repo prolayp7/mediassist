@@ -20,9 +20,29 @@ class InternalIndexingResultController extends BaseController
             );
         }
 
+        $delegatedContext = $this->request->getServer(
+            'DELEGATED_INTERNAL_CONTEXT'
+        );
+        $delegatedOperationId = $this->request->getServer(
+            'DELEGATED_INTERNAL_OPERATION_ID'
+        );
+        if (
+            ! is_array($delegatedContext)
+            || ! is_string($delegatedOperationId)
+        ) {
+            return $this->error(
+                403,
+                'The delegated indexing result authorization is invalid.'
+            );
+        }
+
         try {
             $service = new KnowledgeIndexingResultService();
-            $response = $service->process($result);
+            $response = $service->process(
+                $result,
+                $delegatedContext,
+                $delegatedOperationId
+            );
 
             return $this->response
                 ->setStatusCode(200)
