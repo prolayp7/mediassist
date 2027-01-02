@@ -3,7 +3,7 @@
 namespace Config;
 
 use App\Services\DelegatedInternalTokenService;
-
+use App\Services\KnowledgeIndexingExecutionClient;
 use CodeIgniter\Config\BaseService;
 
 /**
@@ -21,6 +21,18 @@ use CodeIgniter\Config\BaseService;
  */
 class Services extends BaseService
 {
+    public static function knowledgeIndexingExecutionClient(
+        bool $getShared = true
+    ): KnowledgeIndexingExecutionClient {
+        if ($getShared) {
+            return static::getSharedInstance(
+                'knowledgeIndexingExecutionClient'
+            );
+        }
+
+        return new KnowledgeIndexingExecutionClient();
+    }
+
     public static function delegatedInternalToken(
         bool $getShared = true
     ): DelegatedInternalTokenService {
