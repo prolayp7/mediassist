@@ -20,6 +20,8 @@
     let localVoiceConversationId = null;
     let voiceStarting = false;
     let microphoneMuted = false;
+    let providerBindingInProgress = false;
+    let providerBindingVerified = false;
 
     function togglePanel(open) {
         panel.classList.toggle('d-none', !open);
@@ -184,6 +186,8 @@
 
         await closeLocalVoiceSession();
         providerConversationId = null;
+        providerBindingInProgress = false;
+        providerBindingVerified = false;
         microphoneMuted = false;
         voiceStart.classList.remove('d-none');
         voiceMute.classList.add('d-none');
@@ -205,6 +209,50 @@
         try {
             if (!window.ElevenLabsClient?.Conversation) {
                 throw new Error('SDK unavailable');
+            }
+            if (
+                !navigator.mediaDevices
+                || typeof navigator.mediaDevices.getUserMedia !== 'function'
+            ) {
+                setVoiceStatus(
+                    'Microphone is unavailable in this browser.',
+                    'danger'
+                );
+                voiceStarting = false;
+                voiceStart.disabled = false;
+                return;
+            }
+
+            try {
+                const preflightStream =
+                    await navigator.mediaDevices.getUserMedia({ audio: true });
+                preflightStream.getTracks().forEach(track => track.stop());
+            } catch (microphoneError) {
+                if (
+                    microphoneError?.name === 'NotAllowedError'
+                    || microphoneError?.name === 'SecurityError'
+                ) {
+                    setVoiceStatus(
+                        'Microphone permission was denied.',
+                        'danger'
+                    );
+                } else if (
+                    microphoneError?.name === 'NotFoundError'
+                    || microphoneError?.name === 'DevicesNotFoundError'
+                ) {
+                    setVoiceStatus(
+                        'No microphone was found.',
+                        'danger'
+                    );
+                } else {
+                    setVoiceStatus(
+                        'Microphone could not be started.',
+                        'danger'
+                    );
+                }
+                voiceStarting = false;
+                voiceStart.disabled = false;
+                return;
             }
 
             const result = await MediAssistAPI.request(
@@ -235,6 +283,12 @@
                     conversationToken,
                     connectionType: 'webrtc',
                     onConnect: async props => {
+                        if (
+                            providerBindingInProgress
+                            || providerBindingVerified
+                        ) {
+                            return;
+                        }
                         providerConversationId =
                             typeof props?.conversationId === 'string'
                                 ? props.conversationId
@@ -252,6 +306,7 @@
                         }
 
                         try {
+                            providerBindingInProgress = true;
                             await MediAssistAPI.request(
                                 `/agent/voice/sessions/${encodeURIComponent(
                                     localVoiceConversationId
@@ -268,6 +323,7 @@
                                 'Connected. Listening...',
                                 'success'
                             );
+                            providerBindingVerified = true;
                             voiceMute.classList.remove('d-none');
                             voiceEnd.classList.remove('d-none');
                             voiceStart.classList.add('d-none');
@@ -281,11 +337,15 @@
                                 'danger'
                             );
                             await endVoiceSession(false);
+                        } finally {
+                            providerBindingInProgress = false;
                         }
                     },
                     onDisconnect: () => {
                         voiceConversation = null;
                         providerConversationId = null;
+                        providerBindingInProgress = false;
+                        providerBindingVerified = false;
                         closeLocalVoiceSession();
                         voiceMute.classList.add('d-none');
                         voiceEnd.classList.add('d-none');

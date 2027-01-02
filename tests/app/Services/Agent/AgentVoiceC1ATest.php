@@ -428,6 +428,18 @@ final class AgentVoiceC1ATest extends CIUnitTestCase
             $floating
         );
         $this->assertStringNotContainsString('.innerHTML', $floating);
+        $this->assertStringContainsString(
+            'getUserMedia',
+            $floating
+        );
+        $this->assertStringContainsString(
+            'NotAllowedError',
+            $floating
+        );
+        $this->assertStringContainsString(
+            'NotFoundError',
+            $floating
+        );
     }
 
     public function testIssuedProviderBindingRejectsCrossUserAndDuplicateBinding(): void
