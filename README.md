@@ -22,6 +22,7 @@ API; the MCP server does not currently call the AI service directly.
 
 - [Project objectives](#1-project-objectives)
 - [Repository architecture and diagrams](#2-repository-architecture)
+- [Project structure and file responsibilities](#26-project-structure-and-file-responsibilities)
 - [Database design and migrations](#3-database-design)
 - [Seeders and models](#5-database-seeders)
 - [Automated tests](#7-automated-testing)
@@ -122,17 +123,36 @@ adapter for MCP clients and should not receive database credentials. AI
 document processing has different dependencies and resource requirements, so
 it runs separately and talks to PHP through explicit internal contracts.
 
+Other design choices:
+
+- **PHP remains the source of truth:** MySQL stores business and authorization
+  state. MCP and AI call PHP APIs instead of opening database connections, so
+  the application can re-check permissions at its business boundary.
+- **Keep vectors separate from business records:** Qdrant holds derived
+  embeddings for indexing; it does not replace PHP's document metadata,
+  ownership, or authorization checks.
+- **Use purpose-specific credentials:** MCP user tokens, MCP-to-PHP shared
+  service secrets, and RAG Ed25519 delegated tokens have separate roles. RAG
+  tokens can carry narrow operation and attempt context and can be verified
+  by public key without giving Python the PHP signing key.
+- **Integrate through explicit HTTP contracts:** The services can be deployed
+  and upgraded independently, while versioned request/response and token
+  contracts make authorization and failure handling visible at boundaries.
+
 **MCP request flow**
 
-1. The MCP client connects to the MCP server over Streamable HTTP and presents
-   the user's access token.
-2. The MCP server calls `POST /api/v1/auth/mcp-introspect` with the token and
+1. The user signs in to MediAssist and obtains a normal PHP access token.
+2. The client exchanges that authenticated token at
+   `POST /api/v1/auth/mcp-token` for a short-lived MCP access token.
+3. The MCP client connects to the MCP server over Streamable HTTP and presents
+   the MCP access token.
+4. The MCP server calls `POST /api/v1/auth/mcp-introspect` with the token and
    the `X-MCP-Service-Key` service credential.
-3. PHP checks the service credential and token status/claims, then returns
+5. PHP checks the service credential and token status/claims, then returns
    safe identity and scope data.
-4. MCP applies tool-level validation and authorization and calls the relevant
-   PHP business endpoint using the user's token.
-5. PHP independently enforces application permission and object ownership.
+6. MCP applies tool-level validation and authorization and calls the relevant
+   PHP business endpoint using the user's MCP-scoped bearer token.
+7. PHP independently enforces application permission and object ownership.
    MCP minimizes returned data and records the tool invocation in its audit
    store.
 
@@ -159,7 +179,7 @@ sequenceDiagram
     participant AI as MediAssist AI
     participant Q as Qdrant
 
-    Client->>MCP: Tool call + user access token
+    Client->>MCP: Tool call + short-lived MCP access token
     MCP->>PHP: Introspect token + X-MCP-Service-Key
     PHP-->>MCP: Active identity/scopes or rejection
     MCP->>PHP: User-authorized business API call
@@ -174,11 +194,174 @@ sequenceDiagram
     PHP-->>AI: Exact operation/attempt acceptance
 ```
 
+#### Low-Level Design (LLD)
+
+The diagram below maps runtime modules to the calls they own. It is not a
+deployment/network topology diagram.
+
+```mermaid
+flowchart TB
+    subgraph MCP["MediAssist MCP (Python)"]
+        HTTP["main.py<br/>mounts Streamable HTTP"]
+        REG["mcp_server.py<br/>registers tools/resources/prompts"]
+        VER["MediAssistTokenVerifier"]
+        INTROSPECT["MCPTokenIntrospectionClient"]
+        API_CLIENT["MediAssistAPIClient"]
+        TOOL["tools/*"]
+        AUDIT["audit middleware/logger/reporting"]
+        RATE["RedisRateLimiter"]
+        SQLITE[("SQLite MCP audit DB")]
+        REDIS[("Redis")]
+        HTTP --> REG
+        REG --> VER
+        REG --> TOOL
+        REG --> AUDIT
+        REG --> RATE
+        VER --> INTROSPECT
+        TOOL --> API_CLIENT
+        AUDIT --> SQLITE
+        RATE --> REDIS
+    end
+
+    subgraph PHP["MediAssist API (CodeIgniter)"]
+        ROUTES["Config/Routes.php"]
+        FILTERS["Auth, permission, CSRF,<br/>delegated internal filters"]
+        CONTROLLERS["API controllers"]
+        SERVICES["Domain services"]
+        MODELS["Models"]
+        MYSQL[("MySQL")]
+        STORAGE[("Private file storage")]
+        ROUTES --> FILTERS --> CONTROLLERS --> SERVICES --> MODELS --> MYSQL
+        SERVICES --> STORAGE
+    end
+
+    subgraph AI["MediAssist AI (FastAPI)"]
+        MAIN["main.py + internal API router"]
+        AUTH["Ed25519 token/context validation"]
+        ORCH["Indexing orchestrator"]
+        PIPE["Extract -> normalize -> chunk -> embed"]
+        INDEX["Vector indexing and point verification"]
+        MAIN --> AUTH --> ORCH --> PIPE --> INDEX
+    end
+
+    INTROSPECT -->|POST auth/mcp-introspect + shared key| ROUTES
+    API_CLIENT -->|MCP-scoped user bearer token| ROUTES
+    SERVICES -->|signed delegated operation| MAIN
+    ORCH -->|generation/file/lifecycle/result callbacks| SERVICES
+    PIPE --> GEMINI["Gemini Embedding API"]
+    INDEX --> QDRANT[("Qdrant")]
+```
+
+In the LLD, each boundary has a distinct credential: MCP's service secret is
+for PHP introspection, the user's bearer token is used for authorized business
+API calls, and PHP-signed Ed25519 tokens authorize RAG operations. Never
+substitute one credential for another.
+
 The MCP and AI services are distinct integrations with PHP. MCP does not
 currently call AI as part of its tool flow. Python currently has a direct
 Qdrant write path; the code does not prove infrastructure-level exclusive
 writer enforcement, production network policy, or production backup/restore
 readiness.
+
+### 2.6 Project Structure and File Responsibilities
+
+The repositories are independent checkouts. The following map lists the
+maintained application folders and the important entry/configuration files;
+it intentionally omits generated `vendor/`, `.venv/`, `__pycache__/`, and
+runtime data under `writable/`.
+
+#### MediAssist PHP repository
+
+```text
+mediassist/
+├── app/
+│   ├── Commands/       Scheduled payment and knowledge-storage maintenance
+│   ├── Config/         Routes, DB, filters, service and application settings
+│   ├── Controllers/    Admin, doctor, web and versioned API entry points
+│   ├── Database/
+│   │   ├── Migrations/ Versioned schema changes
+│   │   └── Seeds/      Roles, permissions, users and development fixtures
+│   ├── Exceptions/     Application exception handling
+│   ├── Filters/        Authentication, CSRF, RBAC and delegated auth
+│   ├── Helpers/        Shared framework/application helpers
+│   ├── Language/       Application/framework translation strings
+│   ├── Libraries/      Reusable integration/library code
+│   ├── Models/         Relational persistence and query boundaries
+│   ├── Services/       Business rules and cross-service clients
+│   ├── ThirdParty/     Locally maintained third-party integration code
+│   └── Views/          Server-rendered page templates
+├── public/             Web document root, index.php and static assets
+├── system/             CodeIgniter framework source
+├── tests/              PHPUnit app, unit, DB and manual test code
+├── writable/           Runtime cache, logs, sessions and uploaded files
+├── spark               CodeIgniter CLI entry point
+├── composer.json       PHP dependency declarations and project scripts
+├── composer.lock       Resolved PHP dependency versions
+├── phpunit.dist.xml    PHPUnit bootstrap, suites and test configuration
+└── .env.example        Safe configuration template (copy to ignored .env)
+```
+
+Important PHP files:
+
+| File/folder | Responsibility |
+|---|---|
+| `app/Config/Routes.php` | Explicit web and `/api/v1` route declarations. Run `php spark routes` to see the active route table. |
+| `app/Config/Database.php` | Default and test database groups. |
+| `app/Config/Filters.php` | Filter aliases including JWT auth, permission, CSRF, knowledge management, and delegated internal authentication. |
+| `app/Config/KnowledgeBase.php` | File-size, allowed format, storage-directory, and document archive safety limits. |
+| `app/Controllers/Api/` | HTTP boundary for authentication, patients, doctors, appointments, payments, knowledge, and internal RAG callbacks. |
+| `app/Services/` | Business logic including `JwtService`, `AuthorizationService`, `StripeWebhookService`, `DelegatedInternalTokenService`, and `KnowledgeIndexingExecutionClient`. |
+| `app/Models/` | MySQL persistence models, including operation, outbox, generation, payment, and execution-attempt state. |
+| `app/Commands/` | `consultations:expire-holds`, `consultations:retry-refunds`, `consultations:reconcile-payments`, and `knowledge:reconcile-storage`. |
+| `app/Database/Migrations/` | Authoritative schema history; do not edit an applied migration to change a deployed schema. |
+| `tests/app/Services/` | Service and integration-focused regression tests. |
+
+#### MediAssist MCP repository
+
+```text
+mediassist-mcp/
+├── app/main.py                FastAPI health/audit routes and MCP mount
+├── app/mcp_server.py          MCP server and tool/resource/prompt registration
+├── app/config/settings.py     Environment parsing and validation
+├── app/core/                  Token verifier and distributed Redis rate limiter
+├── app/clients/               PHP token-introspection and API HTTP clients
+├── app/tools/                 Patient, appointment, doctor, availability, booking tools
+├── app/resources/             Read-only clinic FAQ resource
+├── app/prompts/               Prompt package; current MCP prompt is registered in mcp_server.py
+├── app/audit/                 Audit middleware, SQLite logger and reporting endpoints
+├── tests/                     Settings, audit boundaries and redaction tests
+├── requirements.txt           Dependency ranges
+└── requirements.lock.txt      Locked dependency set for local/repeatable install
+```
+
+`app/main.py` mounts the Streamable HTTP MCP app and provides `/health`.
+`app/mcp_server.py` registers MCP tools and enforces the token verifier,
+audit middleware, and rate-limit middleware. The MCP rate limiter requires
+Redis; audit records are stored in SQLite by the current implementation.
+
+#### MediAssist AI repository
+
+```text
+mediassist-ai/
+├── app/main.py                  FastAPI app, health/readiness and middleware
+├── app/api/internal.py          Internal extraction/ingestion/index routes
+├── app/core/                    Settings, execution deadline, logging, middleware
+├── app/schemas/                 Pydantic API and pipeline contracts
+├── app/security/internal_auth.py Ed25519 delegated-token verification
+├── app/services/extraction/     PDF, DOCX, Markdown and text adapters
+├── app/services/normalization/  Deterministic text cleanup
+├── app/services/chunking/       Structure/token-aware chunks
+├── app/services/embedding/      Batch orchestration and Gemini provider
+├── app/services/ingestion/      Extraction-to-chunk pipeline
+├── app/services/file_transfer/  Authorized PHP private-file download
+├── app/services/generation_authorization/ PHP generation authorization client
+├── app/services/indexing/       Execution, lifecycle, Qdrant and result callbacks
+├── app/services/qdrant/         Qdrant client and collection naming
+├── app/services/status/         PHP operation-status client
+├── tests/                       Deadline and execution lifecycle regression tests
+├── pyproject.toml               Package metadata and dependency ranges
+└── .env.example                 AI service settings template
+```
 
 ---
 
@@ -631,13 +814,24 @@ cp .env.example .env
 
 Configure its private `.env` with:
 
-- `MEDIASSIST_API_BASE_URL=http://localhost:8080/api/v1` for local PHP.
+- `MEDIASSIST_API_BASE_URL=http://127.0.0.1:8080/api/v1` for local PHP.
 - `MCP_INTROSPECTION_SECRET` matching the PHP value.
 - `MCP_AUDIT_REPORT_SECRET` matching the PHP value.
 - `APP_HOST=127.0.0.1` and `APP_PORT=8001` for local development.
+- `MCP_REDIS_URL=redis://127.0.0.1:6379/0`.
 - `AUDIT_DATABASE_URL=sqlite:///./logs/mcp_audit.db`; the current audit
   implementation supports SQLite, not the PostgreSQL URL shown in the MCP
   repository's template.
+
+The MCP rate limiter uses Redis and does not silently fall back to an
+in-memory limiter. Start Redis in a separate terminal:
+
+```bash
+redis-server --bind 127.0.0.1 --port 6379
+```
+
+`MCP_AUTH_ENABLED` is not a current settings switch; the token verifier is
+always configured. Do not rely on setting it to `false` to disable MCP auth.
 
 Run the MCP server:
 
@@ -648,6 +842,10 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
 Check `http://127.0.0.1:8001/health`. MCP clients connect to the configured
 Streamable HTTP endpoint, normally `/mcp`. Do not expose a local server
 publicly without production HTTPS, authentication, and network configuration.
+For a signed-in user, exchange the PHP access token at
+`POST http://127.0.0.1:8080/api/v1/auth/mcp-token`, then configure the MCP
+client with the returned short-lived token and the `/mcp` endpoint. Do not
+paste the token into this README or a public MCP config file.
 For available tools and MCP-specific troubleshooting, see the
 [`mediassist-mcp` README](https://github.com/prolayp7/mediassist-mcp).
 
@@ -656,6 +854,21 @@ For available tools and MCP-specific troubleshooting, see the
 The AI service has its own environment and requirements. Follow the
 [`mediassist-ai` setup instructions](https://github.com/prolayp7/mediassist-ai#requirements-and-setup)
 for complete configuration:
+
+For a disposable local Qdrant instance, Docker can bind the ports only to
+loopback:
+
+```bash
+docker run --rm --name mediassist-qdrant \
+  -p 127.0.0.1:6333:6333 \
+  -p 127.0.0.1:6334:6334 \
+  qdrant/qdrant
+```
+
+The command above does not persist vectors when the container exits. For
+persistent local data, mount a dedicated local directory as
+`/qdrant/storage`. Do not mount production data or publish Qdrant ports on a
+public interface.
 
 ```bash
 git clone https://github.com/prolayp7/mediassist-ai.git
@@ -667,8 +880,10 @@ cp .env.example .env
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8002
 ```
 
-Do not enable Gemini transmission or connect to a production Qdrant instance
-as a shortcut for local testing.
+Set the AI service's PHP URL and matching public-key configuration in its
+private `.env`. For indexing, also configure an approved Gemini API key and
+explicitly enable embedding transmission. Do not enable Gemini transmission
+or connect to a production Qdrant instance as a shortcut for local testing.
 
 ### 8.4 Useful PHP commands
 
