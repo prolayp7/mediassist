@@ -204,6 +204,7 @@ final class AgentVoiceConversationService
                 !== $providerConversationId
             || ($value['binding_status'] ?? null) !== 'verified'
             || ($value['status'] ?? null) === 'closed'
+            || ($value['status'] ?? null) === 'revoked'
             || (int) ($value['expires_at'] ?? 0) < time()
             || (int) ($value['user_id'] ?? 0)
                 !== (int) $mapping['user_id']
@@ -249,6 +250,50 @@ final class AgentVoiceConversationService
             $value['provider_conversation_id'] ?? null;
         $value['status'] = 'closed';
         $value['binding_status'] = 'closed';
+        $saved = ($this->cache ?? cache())->save(
+            $this->key($conversationId),
+            $value,
+            self::TTL_SECONDS
+        );
+        if ($saved !== true) {
+            return false;
+        }
+
+        if (is_string($providerConversationId)) {
+            ($this->cache ?? cache())->delete(
+                $this->providerKey($providerConversationId)
+            );
+        }
+
+        return true;
+    }
+
+    public function revoke(
+        string $conversationId,
+        int $userId
+    ): bool {
+        $value = $this->get($conversationId);
+        if (
+            ! is_array($value)
+            || (int) ($value['user_id'] ?? 0) !== $userId
+        ) {
+            return false;
+        }
+
+        if (
+            in_array(
+                $value['status'] ?? null,
+                ['closed', 'revoked'],
+                true
+            )
+        ) {
+            return true;
+        }
+
+        $providerConversationId =
+            $value['provider_conversation_id'] ?? null;
+        $value['status'] = 'revoked';
+        $value['binding_status'] = 'revoked';
         $saved = ($this->cache ?? cache())->save(
             $this->key($conversationId),
             $value,

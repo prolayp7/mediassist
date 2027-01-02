@@ -5,6 +5,7 @@ namespace App\Controllers\Api;
 use App\Controllers\BaseController;
 use App\Models\UserModel;
 use App\Services\Agent\{AgentRequestValidationException,AgentRequestValidator,AgentSecurityLogger,AgentToolException,AgentVoiceConversationService,ElevenLabsProvider,ElevenLabsProviderException};
+use App\Services\Agent\AgentToolExecutor;
 use App\Services\AuditLogService;
 use Config\ElevenLabsProvider as ElevenLabsProviderConfig;
 use CodeIgniter\HTTP\ResponseInterface;
@@ -18,7 +19,8 @@ class AgentVoiceToolController extends BaseController
         private readonly ?ElevenLabsProvider $provider = null,
         private readonly ?ElevenLabsProviderConfig $config = null,
         private readonly ?AuditLogService $auditLogService = null,
-        private readonly ?AgentSecurityLogger $logger = null
+        private readonly ?AgentSecurityLogger $logger = null,
+        private readonly ?AgentToolExecutor $toolExecutor = null
     ) {
     }
 
@@ -207,8 +209,8 @@ class AgentVoiceToolController extends BaseController
 
             $startedAt = hrtime(true) / 1_000_000_000;
             try {
-                $toolExecutor =
-                    \Config\Services::agentToolExecutor();
+                $toolExecutor = $this->toolExecutor
+                    ?? \Config\Services::agentToolExecutor();
                 $responses = $toolExecutor->executeBatch(
                     $context['user_id'],
                     [[
@@ -217,7 +219,7 @@ class AgentVoiceToolController extends BaseController
                         'arguments' => $arguments,
                     ]],
                     0,
-                    microtime(true) + 30
+                    hrtime(true) / 1_000_000_000 + 30
                 );
             } catch (AgentToolException $exception) {
                 $auditRecorded = $this->recordToolOutcome(

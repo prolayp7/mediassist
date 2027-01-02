@@ -532,6 +532,58 @@ final class AgentVoiceC1ATest extends CIUnitTestCase
         }
     }
 
+    public function testRevokedSessionCannotBeResolvedOrRevived(): void
+    {
+        $stored = [];
+        $cache = $this->createStub(CacheInterface::class);
+        $cache->method('save')
+            ->willReturnCallback(
+                static function (string $key, mixed $value, int $ttl = 0)
+                use (&$stored): bool {
+                    $stored[$key] = $value;
+                    return true;
+                }
+            );
+        $cache->method('get')
+            ->willReturnCallback(
+                static function (string $key) use (&$stored): mixed {
+                    return $stored[$key] ?? null;
+                }
+            );
+        $cache->method('delete')
+            ->willReturnCallback(
+                static function (string $key) use (&$stored): bool {
+                    unset($stored[$key]);
+                    return true;
+                }
+            );
+
+        $service = new AgentVoiceConversationService($cache);
+        $conversation = $service->create(42);
+        $id = $conversation['conversation_id'];
+        $this->assertTrue(
+            $service->bindIssuedProviderConversation(
+                $id,
+                42,
+                'conv_provider_1'
+            )
+        );
+        $this->assertTrue(
+            $service->bindVerifiedProviderConversation(
+                $id,
+                42,
+                'conv_provider_1'
+            )
+        );
+        $this->assertTrue($service->revoke($id, 42));
+        $this->assertNull(
+            $service->resolveVerifiedProviderConversation(
+                'conv_provider_1'
+            )
+        );
+        $this->assertTrue($service->revoke($id, 42));
+    }
+
     public function testExpiredAndClosedSessionsCannotBeRevived(): void
     {
         $stored = [];
@@ -691,6 +743,22 @@ final class AgentVoiceC1ATest extends CIUnitTestCase
             $service->resolveVerifiedProviderConversation(
                 'conv_provider_1'
             )
+        );
+    }
+
+    public function testVoiceToolUsesMonotonicOverallDeadline(): void
+    {
+        $controller = file_get_contents(
+            APPPATH . 'Controllers/Api/AgentVoiceToolController.php'
+        );
+        $this->assertIsString($controller);
+        $this->assertStringContainsString(
+            'hrtime(true) / 1_000_000_000 + 30',
+            $controller
+        );
+        $this->assertStringNotContainsString(
+            'microtime(true) + 30',
+            $controller
         );
     }
 
