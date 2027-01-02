@@ -1,0 +1,33 @@
+{
+  "name": "mediassist",
+  "version": "1.0.0",
+  "description": "**AI-Powered Healthcare Consultation & Patient Assistance Platform**",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build:elevenlabs": "esbuild src/elevenlabs-client.js --bundle --format=iife --platform=browser --outfile=public/assets/vendor/elevenlabs-client.js",
+    "build": "npm run build:elevenlabs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/prolayp7/mediassist.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/prolayp7/mediassist/issues"
+  },
+  "homepage": "https://github.com/prolayp7/mediassist#readme",
+  "dependencies": {
+    "@elevenlabs/client": "^1.45.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

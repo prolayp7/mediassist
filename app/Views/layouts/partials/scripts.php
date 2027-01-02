@@ -7,6 +7,8 @@
 $authenticatedUser = service('request')->getServer('AUTHENTICATED_USER');
 if(is_array($authenticatedUser)){
     echo '<script src="'.base_url('assets/js/core/common.js').'"></script>';
+    echo '<script src="'.base_url('assets/vendor/elevenlabs-client.js').'"></script>';
+    echo '<script src="'.base_url('assets/js/core/floating-assistant.js').'"></script>';
 }
 ?>
 

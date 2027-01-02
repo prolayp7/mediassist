@@ -33,3 +33,6 @@ writable/uploads
 
 # Build
 build/*
+
+# JavaScript dependencies
+node_modules/

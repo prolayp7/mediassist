@@ -67,6 +67,9 @@
         button.addEventListener('click', async () => {
             button.disabled = true;
             button.textContent = 'Logging out...';
+            window.dispatchEvent(
+                new CustomEvent('mediassist:logout')
+            );
 
             try {
                 await MediAssistAPI.request('/auth/logout', {

@@ -121,6 +121,14 @@ $routes->group('api/v1', [
             'AgentConversationController::history/$1',
             ['filter' => 'auth']
         );
+        $routes->post('voice/sessions', 'AgentVoiceController::start', [
+            'filter' => 'csrf-protection',
+        ]);
+        $routes->post(
+            'voice/sessions/([A-Za-z0-9_-]+)/close',
+            'AgentVoiceController::close/$1',
+            ['filter' => 'csrf-protection']
+        );
     });
 
     // --------------------------------------------------------

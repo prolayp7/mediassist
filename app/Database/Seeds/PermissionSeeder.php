@@ -171,6 +171,12 @@ class PermissionSeeder extends Seeder
                 'module' => 'agent',
                 'description' => 'Submit messages to the approved text healthcare assistant.',
             ],
+            [
+                'name' => 'Use Voice Agent',
+                'slug' => 'agent.voice.use',
+                'module' => 'agent',
+                'description' => 'Start approved ElevenLabs voice assistant sessions.',
+            ],
         ];
 
         $builder = $this->db->table('permissions');
