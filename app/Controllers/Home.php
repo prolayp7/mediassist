@@ -33,6 +33,13 @@ class Home extends BaseController
         ]);
     }
 
+    public function assistant(): string
+    {
+        return view('agent/assistant', [
+            'title' => 'MediAssist Assistant',
+        ]);
+    }
+
     public function profile()
     {
         $userId = $this->request->getServer('AUTHENTICATED_USER_ID');

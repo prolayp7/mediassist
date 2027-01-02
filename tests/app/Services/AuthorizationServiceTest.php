@@ -2,11 +2,9 @@
 
 namespace Tests\App\Services;
 
-use App\Models\PermissionModel;
-use App\Models\RoleModel;
+use App\Models\{PermissionModel,RoleModel};
 use App\Services\AuthorizationService;
-use CodeIgniter\Test\CIUnitTestCase;
-use CodeIgniter\Test\DatabaseTestTrait;
+use CodeIgniter\Test\{CIUnitTestCase,DatabaseTestTrait};
 use InvalidArgumentException;
 
 /**

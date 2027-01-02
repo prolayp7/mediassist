@@ -163,6 +163,14 @@ class PermissionSeeder extends Seeder
                 'slug' => 'audit.view',
                 'module' => 'audit',
             ],
+
+            // Agent
+            [
+                'name' => 'Use Text Agent',
+                'slug' => 'agent.text.use',
+                'module' => 'agent',
+                'description' => 'Submit messages to the approved text healthcare assistant.',
+            ],
         ];
 
         $builder = $this->db->table('permissions');

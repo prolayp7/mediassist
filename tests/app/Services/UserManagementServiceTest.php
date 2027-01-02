@@ -2,11 +2,9 @@
 
 namespace Tests\App\Services;
 
-use App\Models\RoleModel;
-use App\Models\UserModel;
+use App\Models\{RoleModel,UserModel};
 use App\Services\UserManagementService;
-use CodeIgniter\Test\CIUnitTestCase;
-use CodeIgniter\Test\DatabaseTestTrait;
+use CodeIgniter\Test\{CIUnitTestCase,DatabaseTestTrait};
 use InvalidArgumentException;
 
 class UserManagementServiceTest extends CIUnitTestCase

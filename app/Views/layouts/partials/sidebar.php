@@ -38,6 +38,14 @@ $currentPath = trim(service('request')->getUri()->getPath(), '/');
         <?php if ($isPatient): ?>
 
             <li class="nav-item">
+                <a href="<?= base_url('assistant') ?>"
+                   class="nav-link <?= $currentPath === 'assistant' ? 'active' : '' ?>">
+                    <i class="bi bi-chat-square-text me-2"></i>
+                    Assistant
+                </a>
+            </li>
+
+            <li class="nav-item">
                 <a href="<?= base_url('/') ?>"
                    class="nav-link <?= $currentPath === '' ? 'active' : '' ?>">
                     <i class="bi bi-speedometer2 me-2"></i>
@@ -72,6 +80,14 @@ $currentPath = trim(service('request')->getUri()->getPath(), '/');
         <?php elseif ($isDoctor): ?>
 
             <li class="nav-item">
+                <a href="<?= base_url('assistant') ?>"
+                   class="nav-link <?= $currentPath === 'assistant' ? 'active' : '' ?>">
+                    <i class="bi bi-chat-square-text me-2"></i>
+                    Assistant
+                </a>
+            </li>
+
+            <li class="nav-item">
                 <a href="<?= base_url('/') ?>"
                    class="nav-link <?= $currentPath === '' ? 'active' : '' ?>">
                     <i class="bi bi-speedometer2 me-2"></i>
@@ -104,6 +120,14 @@ $currentPath = trim(service('request')->getUri()->getPath(), '/');
             </li>
 
         <?php elseif ($isAdminArea): ?>
+
+            <li class="nav-item">
+                <a href="<?= base_url('assistant') ?>"
+                   class="nav-link <?= $currentPath === 'assistant' ? 'active' : '' ?>">
+                    <i class="bi bi-chat-square-text me-2"></i>
+                    Assistant
+                </a>
+            </li>
 
             <li class="nav-item">
                 <a href="<?= base_url('/') ?>"

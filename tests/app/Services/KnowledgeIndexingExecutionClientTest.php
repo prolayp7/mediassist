@@ -2,11 +2,8 @@
 
 namespace Tests\App\Services;
 
-use App\Services\DelegatedInternalTokenService;
-use App\Services\KnowledgeIndexingExecutionClient;
-use App\Services\KnowledgeIndexingExecutionException;
-use CodeIgniter\HTTP\CURLRequest;
-use CodeIgniter\HTTP\ResponseInterface;
+use App\Services\{DelegatedInternalTokenService,KnowledgeIndexingExecutionClient,KnowledgeIndexingExecutionException};
+use CodeIgniter\HTTP\{CURLRequest,ResponseInterface};
 use CodeIgniter\Test\CIUnitTestCase;
 use InvalidArgumentException;
 use RuntimeException;

@@ -3,9 +3,7 @@
 namespace Tests\App\Services;
 
 use App\Exceptions\AuthorizationException;
-use App\Models\PermissionModel;
-use App\Models\RoleModel;
-use App\Models\UserRoleModel;
+use App\Models\{PermissionModel,RoleModel,UserRoleModel};
 use App\Services\AuthorizationService;
 use CodeIgniter\Test\CIUnitTestCase;
 use CodeIgniter\Test\DatabaseTestTrait;

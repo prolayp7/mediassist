@@ -92,6 +92,10 @@ $routes->get('consultations/(:num)', 'Home::consultationDetails/$1', [
     'filter' => 'web-auth',
 ]);
 
+$routes->get('assistant', 'Home::assistant', [
+    'filter' => 'web-auth',
+]);
+
 
 // ============================================================
 // API V1 ROUTES
@@ -100,6 +104,24 @@ $routes->get('consultations/(:num)', 'Home::consultationDetails/$1', [
 $routes->group('api/v1', [
     'namespace' => 'App\Controllers\Api',
 ], static function ($routes) {
+
+    $routes->group('agent', [
+        'filter' => 'auth',
+    ], static function ($routes) {
+        $routes->post('conversations', 'AgentConversationController::create', [
+            'filter' => 'csrf-protection',
+        ]);
+        $routes->post(
+            'conversations/([A-Za-z0-9_-]+)/messages',
+            'AgentConversationController::sendMessage/$1',
+            ['filter' => 'csrf-protection']
+        );
+        $routes->get(
+            'conversations/([A-Za-z0-9_-]+)/messages',
+            'AgentConversationController::history/$1',
+            ['filter' => 'auth']
+        );
+    });
 
     // --------------------------------------------------------
     // AUTHENTICATION ROUTES

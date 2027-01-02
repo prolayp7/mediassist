@@ -2,11 +2,9 @@
 
 namespace Tests\App\Services;
 
-use App\Models\RolePermissionModel;
-use App\Models\UserRoleModel;
+use App\Models\{RolePermissionModel,UserRoleModel};
 use App\Services\UserManagementService;
-use CodeIgniter\Test\CIUnitTestCase;
-use CodeIgniter\Test\DatabaseTestTrait;
+use CodeIgniter\Test\{CIUnitTestCase,DatabaseTestTrait};
 
 /**
  * @internal

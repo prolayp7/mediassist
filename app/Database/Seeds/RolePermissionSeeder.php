@@ -49,6 +49,7 @@ class RolePermissionSeeder extends Seeder
                 'audit.view',
                 'knowledge.query',
                 'knowledge.query.staff',
+                'agent.text.use',
             ],
 
             'doctor' => [
@@ -59,6 +60,7 @@ class RolePermissionSeeder extends Seeder
                 'consultations.manage',
                 'knowledge.query',
                 'knowledge.query.staff',
+                'agent.text.use',
             ],
 
             'patient' => [
@@ -67,6 +69,7 @@ class RolePermissionSeeder extends Seeder
                 'appointments.create',
                 'appointments.cancel',
                 'knowledge.query',
+                'agent.text.use',
             ],
         ];
 

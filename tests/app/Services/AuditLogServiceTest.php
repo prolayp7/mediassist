@@ -4,8 +4,7 @@ namespace Tests\App\Services;
 
 use App\Models\UserModel;
 use App\Services\AuditLogService;
-use CodeIgniter\Test\CIUnitTestCase;
-use CodeIgniter\Test\DatabaseTestTrait;
+use CodeIgniter\Test\{CIUnitTestCase,DatabaseTestTrait};
 
 class AuditLogServiceTest extends CIUnitTestCase
 {

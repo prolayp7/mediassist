@@ -3,8 +3,7 @@
 namespace Tests\App\Services;
 
 use App\Services\RefreshTokenService;
-use CodeIgniter\Test\CIUnitTestCase;
-use CodeIgniter\Test\DatabaseTestTrait;
+use CodeIgniter\Test\{CIUnitTestCase,DatabaseTestTrait};
 
 class RefreshTokenServiceTest extends CIUnitTestCase
 {
