@@ -275,6 +275,38 @@ final class KnowledgeIndexingExecutionClientTest extends CIUnitTestCase
         $this->fail('Expected the invalid P6A request to be rejected.');
     }
 
+    public function testRejectsRequestTimeoutThatCannotCoverExecutionBudget(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage(
+            'RAG AI service timeouts are invalid.'
+        );
+
+        new KnowledgeIndexingExecutionClient(
+            $this->createStub(DelegatedInternalTokenService::class),
+            $this->createStub(CURLRequest::class),
+            'https://rag.internal',
+            3,
+            200
+        );
+    }
+
+    public function testRejectsRequestTimeoutThatExceedsP2LeaseBudget(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage(
+            'RAG AI service timeouts are invalid.'
+        );
+
+        new KnowledgeIndexingExecutionClient(
+            $this->createStub(DelegatedInternalTokenService::class),
+            $this->createStub(CURLRequest::class),
+            'https://rag.internal',
+            3,
+            271
+        );
+    }
+
     private function createClient(
         ?int $statusCode,
         ?string $responseBody,

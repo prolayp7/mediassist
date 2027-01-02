@@ -14,6 +14,10 @@ class KnowledgeIndexingExecutionClient
     private const CONTRACT_VERSION = '5f-p6a-v1';
     private const RESPONSE_CONTRACT_VERSION = '5f-p6e-a-v1';
     private const ENDPOINT_PATH = '/internal/v1/knowledge/indexing/execute';
+    private const DEFAULT_P2_LEASE_SECONDS = 300;
+    private const MAX_REQUEST_TIMEOUT_SECONDS = 270;
+    private const MAX_EXECUTION_TIMEOUT_SECONDS = 180;
+    private const MAX_SAFETY_MARGIN_SECONDS = 60;
 
     private DelegatedInternalTokenService $credentialIssuer;
     private CURLRequest $httpClient;
@@ -45,8 +49,31 @@ class KnowledgeIndexingExecutionClient
             $requestTimeoutSeconds
                 ?? env('RAG_AI_REQUEST_TIMEOUT_SECONDS', 240)
         );
+        $executionTimeoutSeconds = self::positiveTimeout(
+            env('RAG_AI_EXECUTION_TIMEOUT_SECONDS', 180)
+        );
+        $safetyMarginSeconds = self::positiveTimeout(
+            env('RAG_AI_EXECUTION_SAFETY_MARGIN_SECONDS', 30)
+        );
+        $resultTimeoutSeconds = self::positiveTimeout(
+            env('MEDIASSIST_PHP_REQUEST_TIMEOUT_SECONDS', 30)
+        );
 
-        if ($this->connectTimeoutSeconds > $this->requestTimeoutSeconds) {
+        if (
+            $this->connectTimeoutSeconds > $this->requestTimeoutSeconds
+            || $this->requestTimeoutSeconds
+                > self::MAX_REQUEST_TIMEOUT_SECONDS
+            || $executionTimeoutSeconds
+                > self::MAX_EXECUTION_TIMEOUT_SECONDS
+            || $safetyMarginSeconds
+                > self::MAX_SAFETY_MARGIN_SECONDS
+            || $executionTimeoutSeconds
+                < $resultTimeoutSeconds + $safetyMarginSeconds
+            || $this->requestTimeoutSeconds
+                < $executionTimeoutSeconds + $safetyMarginSeconds
+            || $this->requestTimeoutSeconds + $safetyMarginSeconds
+                > self::DEFAULT_P2_LEASE_SECONDS
+        ) {
             throw new RuntimeException(
                 'RAG AI service timeouts are invalid.'
             );
