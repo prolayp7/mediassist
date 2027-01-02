@@ -19,6 +19,7 @@ application/logs/*
 
 # docs
 docs/*
+!docs/README.md
 
 # Environment files
 .env

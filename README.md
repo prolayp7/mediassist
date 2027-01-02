@@ -33,6 +33,7 @@ API; the MCP server does not currently call the AI service directly.
 - [Resolved issues](#11-resolved-issues-recorded-in-git-history)
 - [Coding standards](#12-coding-standards-and-contribution-workflow)
 - [Current status](#13-current-project-status)
+- [Assessment implementation status](docs/README.md)
 - [Common integration errors](#14-common-integration-errors-and-troubleshooting)
 
 ## 1. Project Objectives
@@ -571,9 +572,14 @@ database and Stripe test mode.
 
 ## 5. Database Seeders
 
-The initial application roles, permissions, role assignments, and administrator account are managed through seeders.
+**[INCOMPLETE]** Seeder classes exist, but `DatabaseSeeder` is not currently a
+complete bootstrap. It comments out the role, permission, role-permission,
+admin-user, doctor, and doctor-availability seed calls; it currently calls
+`FutureDoctorAvailabilitySeeder` and `PatientSeeder` only. `PatientSeeder`
+requires the patient role to exist, so a fresh database may fail before
+baseline data is seeded. See the [assessment implementation status](docs/README.md).
 
-Implemented seeders:
+Available seeders:
 
 | Seeder | Responsibility |
 |---|---|
@@ -581,9 +587,12 @@ Implemented seeders:
 | `PermissionSeeder` | Creates application permissions |
 | `RolePermissionSeeder` | Assigns permissions to roles |
 | `UserSeeder` | Creates the initial super administrator |
-| `DatabaseSeeder` | Executes all seeders in the correct order |
+| `DatabaseSeeder` | Current orchestration entrypoint; baseline seeder calls are commented out (incomplete) |
 
-### Seeder Execution Order
+### Intended Seeder Execution Order
+
+This is the dependency order the entrypoint must call after the incomplete
+`DatabaseSeeder` is corrected; it does not describe the current execution:
 
 ```text
 DatabaseSeeder
@@ -597,11 +606,14 @@ DatabaseSeeder
     +-- UserSeeder
 ```
 
-Run all seeders:
+The current entrypoint can be invoked with:
 
 ```bash
 php spark db:seed DatabaseSeeder
 ```
+
+Do not treat that command as provisioning the full baseline until the
+`DatabaseSeeder` calls above are enabled and verified.
 
 ### Super Administrator Configuration
 
@@ -786,12 +798,16 @@ to production.
    Key generation is described in
    [Key and Secret Generation](#9-key-and-secret-generation).
 
-5. Apply migrations and seed the local administrator and baseline data:
+5. Apply migrations:
 
    ```bash
    php spark migrate
-   php spark db:seed DatabaseSeeder
    ```
+
+   **[INCOMPLETE]** `DatabaseSeeder` does not currently provision all baseline
+   roles, permissions, admin/doctor users, and availability. Check
+   [Assessment implementation status](docs/README.md) before relying on seeded
+   accounts.
 
 6. Start the PHP app:
 
@@ -1109,6 +1125,9 @@ details solely from commit titles.
   contract on one side only.
 
 ## 13. Current Project Status
+
+**Assessment checklist:** see [docs/README.md](docs/README.md) for a
+requirement-by-requirement status with explicit incomplete items.
 
 The codebase contains active PHP healthcare workflows, authentication and
 RBAC, payment handling, an MCP integration, and PHP/Python RAG indexing
