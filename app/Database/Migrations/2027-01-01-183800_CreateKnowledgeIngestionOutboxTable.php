@@ -91,6 +91,12 @@ class CreateKnowledgeIngestionOutboxTable extends Migration
             false,
             'idx_knowledge_ingestion_outbox_job_status'
         );
+        $this->forge->addKey(
+            ['id', 'job_id'],
+            false,
+            true,
+            'uq_knowledge_outbox_id_job'
+        );
         $this->forge->addForeignKey(
             'document_id',
             'knowledge_documents',

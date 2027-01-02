@@ -127,11 +127,7 @@ class CreateKnowledgeDocumentVersionsTable extends Migration
         );
         $this->forge->createTable('knowledge_document_versions', true, ['ENGINE' => 'InnoDB']);
 
-        $documentFields = $this->db->getFieldNames(
-            'knowledge_documents'
-        );
-
-        if (! in_array('current_version_id', $documentFields, true)) {
+        if (! $this->columnExists('knowledge_documents', 'current_version_id')) {
             $this->forge->addColumn('knowledge_documents', [
                 'current_version_id' => [
                     'type' => 'BIGINT',
@@ -182,15 +178,25 @@ class CreateKnowledgeDocumentVersionsTable extends Migration
             );
         }
 
-        $documentFields = $this->db->getFieldNames(
-            'knowledge_documents'
-        );
-        if (in_array('current_version_id', $documentFields, true)) {
+        if ($this->columnExists('knowledge_documents', 'current_version_id')) {
             $this->forge->dropColumn(
                 'knowledge_documents',
                 'current_version_id'
             );
         }
         $this->forge->dropTable('knowledge_document_versions', true);
+    }
+
+    private function columnExists(string $table, string $column): bool
+    {
+        return $this->db->query(
+            'SELECT 1
+             FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE()
+               AND TABLE_NAME = ?
+               AND COLUMN_NAME = ?
+             LIMIT 1',
+            [$table, $column]
+        )->getNumRows() > 0;
     }
 }
