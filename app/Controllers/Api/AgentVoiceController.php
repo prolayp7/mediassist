@@ -90,7 +90,19 @@ class AgentVoiceController extends BaseController
 
             $provider = $this->provider
                 ?? new ElevenLabsProvider($config);
-            $token = $provider->conversationToken();
+            $session = $provider->conversationSession();
+            $token = $session['token'];
+
+            if (! $conversationService->bindIssuedProviderConversation(
+                $localConversationId,
+                $userId,
+                $session['conversation_id']
+            )) {
+                $conversationService->markFailed($localConversationId);
+                throw new ElevenLabsProviderException(
+                    ElevenLabsProviderException::LOCAL_VALIDATION_FAILURE
+                );
+            }
 
             if (! $conversationService->markActive(
                 $localConversationId,
@@ -194,6 +206,123 @@ class AgentVoiceController extends BaseController
         }
     }
 
+    public function bind(string $conversationId): ResponseInterface
+    {
+        try {
+            $payload = ($this->requestValidator ?? new AgentRequestValidator())
+                ->decodeJsonObject($this->request);
+            if (
+                array_diff(
+                    array_keys($payload),
+                    ['provider_conversation_id']
+                ) !== []
+                || ! is_string(
+                    $payload['provider_conversation_id'] ?? null
+                )
+            ) {
+                return $this->errorResponse(
+                    'Invalid voice conversation binding.',
+                    422,
+                    'invalid_structure'
+                );
+            }
+
+            $providerConversationId =
+                $payload['provider_conversation_id'];
+            $userId = ($this->securityService
+                ?? new AgentRequestSecurityService())
+                ->requirePermission($this->request, 'agent.voice.use');
+
+            $conversationService = $this->conversationService
+                ?? new AgentVoiceConversationService();
+            $issuedProviderId =
+                $conversationService->providerConversationId(
+                    $conversationId,
+                    $userId
+                );
+            if (
+                $issuedProviderId === null
+                || $issuedProviderId !== $providerConversationId
+            ) {
+                return $this->errorResponse(
+                    'Voice conversation binding is invalid.',
+                    409,
+                    'invalid_provider_binding'
+                );
+            }
+
+            $provider = $this->provider
+                ?? new ElevenLabsProvider(
+                    $this->config ?? new ElevenLabsProviderConfig()
+                );
+            $verified = $provider->verifyConversation(
+                $providerConversationId
+            );
+            if (! $verified) {
+                return $this->errorResponse(
+                    'Voice conversation could not be verified.',
+                    409,
+                    'provider_verification_failed'
+                );
+            }
+
+            if (! $conversationService->bindVerifiedProviderConversation(
+                $conversationId,
+                $userId,
+                $providerConversationId
+            )) {
+                return $this->errorResponse(
+                    'Voice conversation binding is invalid.',
+                    409,
+                    'invalid_provider_binding'
+                );
+            }
+
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Voice conversation verified.',
+                'data' => [
+                    'conversation_id' => $conversationId,
+                    'status' => 'verified',
+                ],
+            ]);
+        } catch (AuthorizationException) {
+            return $this->errorResponse(
+                'You do not have permission to use the voice assistant.',
+                403,
+                'authorization_denied'
+            );
+        } catch (AgentRequestValidationException $exception) {
+            return $this->errorResponse(
+                $exception->getMessage(),
+                $exception->errorCategory() === 'oversized_request'
+                    ? 413
+                    : 422,
+                $exception->errorCategory()
+            );
+        } catch (ElevenLabsProviderException $exception) {
+            $this->recordProviderFailure($exception->category());
+            $status = match ($exception->category()) {
+                ElevenLabsProviderException::PROVIDER_TIMEOUT => 504,
+                ElevenLabsProviderException::INVALID_CONFIGURATION => 503,
+                ElevenLabsProviderException::AUTHENTICATION_FAILURE => 502,
+                default => 502,
+            };
+            return $this->errorResponse(
+                $exception->getMessage(),
+                $status,
+                $exception->category()
+            );
+        } catch (Throwable) {
+            $this->recordProviderFailure('internal');
+            return $this->errorResponse(
+                'Voice conversation verification failed safely.',
+                500,
+                'internal_error'
+            );
+        }
+    }
+
     public function close(string $conversationId): ResponseInterface
     {
         try {
@@ -201,9 +330,16 @@ class AgentVoiceController extends BaseController
                 ?? new AgentRequestSecurityService())
                 ->requirePermission($this->request, 'agent.voice.use');
 
-            $closed = ($this->conversationService
-                ?? new AgentVoiceConversationService())
-                ->close($conversationId, $userId);
+            $conversationService = $this->conversationService
+                ?? new AgentVoiceConversationService();
+            $alreadyClosed = $conversationService->isClosed(
+                $conversationId,
+                $userId
+            );
+            $closed = $conversationService->close(
+                $conversationId,
+                $userId
+            );
             if (! $closed) {
                 return $this->errorResponse(
                     'Voice conversation not found.',
@@ -212,7 +348,8 @@ class AgentVoiceController extends BaseController
                 );
             }
 
-            try {
+            if (! $alreadyClosed) {
+                try {
                 ($this->auditLogService ?? new AuditLogService())->record(
                     $userId,
                     'agent.voice.session.closed',
@@ -223,12 +360,13 @@ class AgentVoiceController extends BaseController
                         'channel' => 'voice',
                     ]
                 );
-            } catch (Throwable) {
-                return $this->errorResponse(
-                    'The voice session could not be safely closed.',
-                    500,
-                    'audit_failure'
-                );
+                } catch (Throwable) {
+                    return $this->errorResponse(
+                        'The voice session could not be safely closed.',
+                        500,
+                        'audit_failure'
+                    );
+                }
             }
 
             return $this->response->setJSON([

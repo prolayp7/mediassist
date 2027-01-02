@@ -16,6 +16,7 @@
     let textConversationId = null;
     let textSending = false;
     let voiceConversation = null;
+    let providerConversationId = null;
     let localVoiceConversationId = null;
     let voiceStarting = false;
     let microphoneMuted = false;
@@ -182,6 +183,7 @@
         }
 
         await closeLocalVoiceSession();
+        providerConversationId = null;
         microphoneMuted = false;
         voiceStart.classList.remove('d-none');
         voiceMute.classList.add('d-none');
@@ -232,14 +234,58 @@
                 await window.ElevenLabsClient.Conversation.startSession({
                     conversationToken,
                     connectionType: 'webrtc',
-                    onConnect: () => {
-                        setVoiceStatus('Connected. Listening...', 'success');
-                        voiceMute.classList.remove('d-none');
-                        voiceEnd.classList.remove('d-none');
-                        voiceStart.classList.add('d-none');
+                    onConnect: async props => {
+                        providerConversationId =
+                            typeof props?.conversationId === 'string'
+                                ? props.conversationId
+                                : null;
+                        if (
+                            !providerConversationId
+                            || !localVoiceConversationId
+                        ) {
+                            setVoiceStatus(
+                                'Voice connection could not be verified.',
+                                'danger'
+                            );
+                            await endVoiceSession(false);
+                            return;
+                        }
+
+                        try {
+                            await MediAssistAPI.request(
+                                `/agent/voice/sessions/${encodeURIComponent(
+                                    localVoiceConversationId
+                                )}/bind`,
+                                {
+                                    method: 'POST',
+                                    body: JSON.stringify({
+                                        provider_conversation_id:
+                                            providerConversationId
+                                    })
+                                }
+                            );
+                            setVoiceStatus(
+                                'Connected. Listening...',
+                                'success'
+                            );
+                            voiceMute.classList.remove('d-none');
+                            voiceEnd.classList.remove('d-none');
+                            voiceStart.classList.add('d-none');
+                        } catch (error) {
+                            if (error.status === 401) {
+                                window.location.replace('/login');
+                                return;
+                            }
+                            setVoiceStatus(
+                                'Voice connection could not be verified.',
+                                'danger'
+                            );
+                            await endVoiceSession(false);
+                        }
                     },
                     onDisconnect: () => {
                         voiceConversation = null;
+                        providerConversationId = null;
                         closeLocalVoiceSession();
                         voiceMute.classList.add('d-none');
                         voiceEnd.classList.add('d-none');

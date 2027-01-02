@@ -129,6 +129,11 @@ $routes->group('api/v1', [
             'AgentVoiceController::close/$1',
             ['filter' => 'csrf-protection']
         );
+        $routes->post(
+            'voice/sessions/([A-Za-z0-9_-]+)/bind',
+            'AgentVoiceController::bind/$1',
+            ['filter' => 'csrf-protection']
+        );
     });
 
     // --------------------------------------------------------
