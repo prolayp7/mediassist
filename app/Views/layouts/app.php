@@ -91,7 +91,9 @@
 
             <div id="floatingVoiceMode" class="d-none">
                 <div class="small text-muted mb-2">
-                    The voice assistant may provide general information only.
+                    This is the MediAssist AI voice assistant. It may provide
+                    general information and application guidance. It cannot
+                    diagnose conditions or prescribe medications.
                     Microphone access starts only when you press Start.
                 </div>
                 <div id="floatingVoiceStatus"
